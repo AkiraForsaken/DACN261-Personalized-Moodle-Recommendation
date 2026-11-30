@@ -26,6 +26,17 @@ WHAT THE NUMBERS MEAN (and do not)
                                  flags are compared with the other not-yet-taught
                                  KCs. Shows whether flagged KCs really were weak.
                                  The strongest claim available offline.
+    weak-KC coverage@K           share of a learner's weak KCs at the cutoff
+                                 (evidence- or prediction-based concern) whose
+                                 lesson or practice activity is in the top K,
+                                 averaged over learners with a weak KC (report
+                                 section 2.7). The rules use the same screening,
+                                 so this shows they act on it, not that it is
+                                 right; targeting checks that.
+    rules - baseline intervals   paired differences on hit, reciprocal rank,
+                                 NDCG and coverage per (cutoff, learner), with
+                                 95 % intervals from a bootstrap over learners
+                                 (policy_differences.csv).
     coverage / basis shares      how much of the output is personalised at all.
     stability                    overlap of a learner's list between cutoffs.
 
@@ -132,45 +143,194 @@ def next_activities(log, cutoff, horizon_seconds):
     return result
 
 
-def agreement_metrics(recommendations, upcoming, k=config.TOP_N):
-    """Hit, MRR, first-next hit and P/R/NDCG@k over learners active in the horizon.
+def _top_lists(recommendations, k):
+    return {
+        learner_id: group.sort_values("rank")["course_module_id"].astype(int).tolist()[:k]
+        for learner_id, group in recommendations.groupby("learner_id", sort=False)
+    }
+
+
+def learner_agreement(recommendations, upcoming, k=config.TOP_N):
+    """One row per learner active in the horizon who has a list.
 
     Relevant items are the activities a learner opened in the horizon (binary
     relevance). Precision divides by k even when a list is shorter, recall by
     the number of relevant activities, and NDCG uses the ideal DCG of
-    min(k, relevant) hits. Sums are returned; ``summarize`` divides them by
-    the number of active learners.
+    min(k, relevant) hits. Returns {learner_id: {hit, rr, first_next_hit,
+    precision, recall, ndcg}}.
     """
-    lists = {
-        learner_id: group.sort_values("rank")["course_module_id"].astype(int).tolist()
-        for learner_id, group in recommendations.groupby("learner_id", sort=False)
-    }
-    hits, reciprocal, first_hits, evaluated = 0, 0.0, 0, 0
-    precision, recall, ndcg = 0.0, 0.0, 0.0
+    lists = _top_lists(recommendations, k)
+    rows = {}
     for learner_id, done in upcoming.items():
         recommended = lists.get(learner_id)
         if not recommended:
             continue
-        evaluated += 1
         done_set = set(done)
-        ranks = [rank for rank, module in enumerate(recommended[:k], 1) if module in done_set]
-        if ranks:
-            hits += 1
-            reciprocal += 1.0 / ranks[0]
-        first_hits += done[0] in recommended[:k]
-        precision += len(ranks) / k
-        recall += len(ranks) / len(done_set)
+        ranks = [rank for rank, module in enumerate(recommended, 1) if module in done_set]
         ideal = sum(1.0 / np.log2(i + 1) for i in range(1, min(k, len(done_set)) + 1))
-        ndcg += sum(1.0 / np.log2(rank + 1) for rank in ranks) / ideal
+        rows[learner_id] = {
+            "hit": int(bool(ranks)),
+            "rr": 1.0 / ranks[0] if ranks else 0.0,
+            "first_next_hit": int(done[0] in recommended),
+            "precision": len(ranks) / k,
+            "recall": len(ranks) / len(done_set),
+            "ndcg": sum(1.0 / np.log2(rank + 1) for rank in ranks) / ideal,
+        }
+    return rows
+
+
+def agreement_metrics(recommendations, upcoming, k=config.TOP_N):
+    """Hit, MRR, first-next hit and P/R/NDCG@k summed over active learners.
+
+    ``summarize`` divides the sums by the number of active learners.
+    """
+    rows = learner_agreement(recommendations, upcoming, k).values()
     return {
-        "active_learners": evaluated,
-        "hit": hits,
-        "reciprocal_rank_sum": reciprocal,
-        "first_next_hit": first_hits,
-        "precision_sum": precision,
-        "recall_sum": recall,
-        "ndcg_sum": ndcg,
+        "active_learners": len(rows),
+        "hit": sum(r["hit"] for r in rows),
+        "reciprocal_rank_sum": sum(r["rr"] for r in rows),
+        "first_next_hit": sum(r["first_next_hit"] for r in rows),
+        "precision_sum": sum(r["precision"] for r in rows),
+        "recall_sum": sum(r["recall"] for r in rows),
+        "ndcg_sum": sum(r["ndcg"] for r in rows),
     }
+
+
+WEAK_BASES = {
+    "evidence_based_concern": schemas.BASIS_EVIDENCE,
+    "prediction_based_concern": schemas.BASIS_PREDICTION,
+}
+
+
+def weak_kcs(inputs, learner_ids):
+    """learner_id -> {kc_id: basis} for KCs the learner model flags as weak."""
+    result = {}
+    for learner_id in learner_ids:
+        learner = inputs.learners.get(learner_id)
+        if learner is None:
+            continue
+        flagged = {
+            kc_id: WEAK_BASES[state.concern]
+            for kc_id, state in learner.kcs.items()
+            if state.concern in WEAK_BASES
+        }
+        if flagged:
+            result[learner_id] = flagged
+    return result
+
+
+def kc_target_activities(course):
+    """kc_id -> modules that address the KC: its lesson and its practice activity.
+
+    A course without practice quizzes (one check quiz per KC or per unit) uses
+    the KC's check quiz as its practice activity.
+    """
+    targets = {}
+    for kc_id in set(course.lesson_of_kc) | set(course.practice_of_kc) | set(course.quiz_of_kc):
+        modules = {course.lesson_of_kc.get(kc_id)}
+        modules.add(course.practice_of_kc.get(kc_id, course.quiz_of_kc.get(kc_id)))
+        targets[kc_id] = {int(m) for m in modules if m is not None}
+    return targets
+
+
+def learner_coverage(recommendations, weak, targets, k=config.TOP_N):
+    """Weak-KC coverage@k per learner with at least one weak KC.
+
+    The share of the learner's weak KCs (``weak_kcs``) whose lesson or
+    practice activity is in the learner's top k, overall and per basis.
+    Returns {learner_id: {coverage, coverage_evidence, coverage_prediction}};
+    a basis the learner has no weak KC of is None.
+    """
+    lists = _top_lists(recommendations, k)
+    rows = {}
+    for learner_id, flagged in weak.items():
+        shown = set(lists.get(learner_id, []))
+        covered = {kc: bool(targets.get(kc, set()) & shown) for kc in flagged}
+
+        def share(kcs):
+            return sum(covered[kc] for kc in kcs) / len(kcs) if kcs else None
+
+        rows[learner_id] = {
+            "coverage": share(list(flagged)),
+            "coverage_evidence": share(
+                [kc for kc, basis in flagged.items() if basis == schemas.BASIS_EVIDENCE]
+            ),
+            "coverage_prediction": share(
+                [kc for kc, basis in flagged.items() if basis == schemas.BASIS_PREDICTION]
+            ),
+        }
+    return rows
+
+
+def coverage_sums(coverage_rows):
+    """Sums of ``learner_coverage`` rows for the per-cutoff metrics table."""
+    result = {}
+    for key, count in (
+        ("coverage", "weak_kc_learners"),
+        ("coverage_evidence", "weak_kc_learners_evidence"),
+        ("coverage_prediction", "weak_kc_learners_prediction"),
+    ):
+        values = [r[key] for r in coverage_rows.values() if r[key] is not None]
+        result[count] = len(values)
+        result[f"{key}_sum"] = float(sum(values))
+    return result
+
+
+PAIRED_METRICS = ("hit", "rr", "ndcg", "coverage")
+
+
+def paired_differences(learner_metrics, reference="rules", reps=1000, seed=20261201):
+    """Reference policy minus each other policy, with learner-bootstrap 95 % intervals.
+
+    ``learner_metrics`` has one row per estimator, policy, cutoff and learner.
+    For each metric the two policies are paired on (cutoff, learner) rows
+    where both have a value; the difference is the mean over those rows.
+    Learners, not rows, are resampled, because one learner's cutoffs are not
+    independent. Percentile intervals.
+    """
+    rows = []
+    if learner_metrics.empty:
+        return pd.DataFrame(rows)
+    rng = np.random.default_rng(seed)
+    keys = ["cutoff", "learner_id"]
+    for estimator, frame in learner_metrics.groupby("estimator", sort=False):
+        ref = frame[frame["policy"].eq(reference)]
+        if ref.empty:
+            continue
+        for policy in frame["policy"].unique():
+            if policy == reference:
+                continue
+            other = frame[frame["policy"].eq(policy)]
+            for metric in PAIRED_METRICS:
+                pair = ref[keys + [metric]].merge(
+                    other[keys + [metric]], on=keys, suffixes=("_ref", "_other")
+                ).dropna()
+                if pair.empty:
+                    continue
+                pair["diff"] = pair[f"{metric}_ref"] - pair[f"{metric}_other"]
+                per_learner = pair.groupby("learner_id")["diff"].agg(["sum", "count"])
+                sums, counts = per_learner["sum"].to_numpy(), per_learner["count"].to_numpy()
+                draws = rng.integers(0, len(sums), size=(reps, len(sums)))
+                boot = sums[draws].sum(axis=1) / counts[draws].sum(axis=1)
+                low, high = np.percentile(boot, [2.5, 97.5])
+                rows.append(
+                    {
+                        "estimator": estimator,
+                        "reference": reference,
+                        "policy": policy,
+                        "metric": metric,
+                        "reference_mean": round(float(pair[f"{metric}_ref"].mean()), 4),
+                        "policy_mean": round(float(pair[f"{metric}_other"].mean()), 4),
+                        "difference": round(float(pair["diff"].mean()), 4),
+                        "ci_low": round(float(low), 4),
+                        "ci_high": round(float(high), 4),
+                        "paired_rows": int(len(pair)),
+                        "learners": int(len(sums)),
+                        "reps": reps,
+                        "seed": seed,
+                    }
+                )
+    return pd.DataFrame(rows)
 
 
 def targeting_metrics(recommendations, answers, cutoff):
@@ -354,7 +514,7 @@ def evaluate(
     if work_dir is None:
         temp = tempfile.TemporaryDirectory(prefix="recommender_eval_")
         work_dir = Path(temp.name)
-    rows = []
+    rows, per_learner, practice_fallback = [], [], False
     try:
         for name, force_estimator, scope in variants:
             previous = {}
@@ -370,6 +530,9 @@ def evaluate(
                 learner_ids = [
                     lid for lid in inputs.learners if scope is None or lid in scope
                 ]
+                weak = weak_kcs(inputs, learner_ids)
+                targets = kc_target_activities(inputs.course)
+                practice_fallback = practice_fallback or not inputs.course.practice_of_kc
                 for policy in policies:
                     frame = recommend_all(inputs, policy, top_n, seed=cutoff)
                     frame = frame[frame["learner_id"].isin(learner_ids)]
@@ -378,6 +541,24 @@ def evaluate(
                     }
                     overlap, compared = stability(previous.get(policy), frame)
                     previous[policy] = frame
+                    agreement = learner_agreement(frame, scoped_upcoming, top_n)
+                    coverage = learner_coverage(frame, weak, targets, top_n)
+                    for lid in sorted(set(agreement) | set(coverage)):
+                        a, c = agreement.get(lid, {}), coverage.get(lid, {})
+                        per_learner.append(
+                            {
+                                "estimator": name,
+                                "cutoff": cutoff,
+                                "policy": policy,
+                                "learner_id": lid,
+                                "hit": a.get("hit"),
+                                "rr": a.get("rr"),
+                                "ndcg": a.get("ndcg"),
+                                "coverage": c.get("coverage"),
+                                "coverage_evidence": c.get("coverage_evidence"),
+                                "coverage_prediction": c.get("coverage_prediction"),
+                            }
+                        )
                     rows.append(
                         {
                             "estimator": name,
@@ -386,6 +567,7 @@ def evaluate(
                             "policy": policy,
                             **coverage_metrics(frame, learner_ids),
                             **agreement_metrics(frame, scoped_upcoming, top_n),
+                            **coverage_sums(coverage),
                             **targeting_metrics(
                                 frame, answers[answers["learner_id"].isin(learner_ids)], cutoff
                             ),
@@ -402,6 +584,21 @@ def evaluate(
     metrics.to_csv(output_dir / "metrics.csv", index=False)
     summary = summarize(metrics)
     summary.to_csv(output_dir / "summary.csv", index=False)
+    learner_metrics = pd.DataFrame(
+        per_learner,
+        columns=[
+            "estimator", "cutoff", "policy", "learner_id", "hit", "rr", "ndcg",
+            "coverage", "coverage_evidence", "coverage_prediction",
+        ],
+    )
+    learner_metrics.to_csv(output_dir / "learner_metrics.csv", index=False)
+    differences = paired_differences(learner_metrics)
+    differences.to_csv(output_dir / "policy_differences.csv", index=False)
+    if practice_fallback:
+        notes.append(
+            "Weak-KC coverage: the course has no practice quizzes, so a KC's check "
+            "quiz counts as its practice activity."
+        )
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "data_dir": str(data_dir),
@@ -422,7 +619,7 @@ def evaluate(
     (output_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    report = render_report(summary, manifest)
+    report = render_report(summary, manifest, differences)
     (output_dir / "report.md").write_text(report, encoding="utf-8")
     return report
 
@@ -472,6 +669,14 @@ def summarize(metrics):
                 ),
                 "predicted_answers": int(total["predicted_answers"]),
                 "untaught_answers": int(total["untaught_answers"]),
+                "weak_kc_coverage_at_n": _rate(total.get("coverage_sum", 0), total.get("weak_kc_learners", 0)),
+                "weak_kc_learner_cutoffs": int(total.get("weak_kc_learners", 0)),
+                "weak_kc_coverage_evidence": _rate(
+                    total.get("coverage_evidence_sum", 0), total.get("weak_kc_learners_evidence", 0)
+                ),
+                "weak_kc_coverage_prediction": _rate(
+                    total.get("coverage_prediction_sum", 0), total.get("weak_kc_learners_prediction", 0)
+                ),
                 "stability_jaccard": (
                     round(
                         float(
@@ -499,7 +704,36 @@ def _table(frame, columns):
     return lines
 
 
-def render_report(summary, manifest):
+def _differences_section(differences):
+    if differences is None or differences.empty:
+        return []
+    frame = differences.copy()
+    frame["interval"] = [
+        f"[{low}, {high}]" for low, high in zip(frame["ci_low"], frame["ci_high"])
+    ]
+    reference = frame["reference"].iloc[0]
+    return [
+        f"## `{reference}` against each baseline, with 95 % intervals",
+        "",
+        f"Mean of `{reference}` minus the baseline over the same (cutoff, learner) rows;",
+        "intervals from a bootstrap over learners (percentile, "
+        f"{int(frame['reps'].iloc[0])} resamples, seed {int(frame['seed'].iloc[0])}). An",
+        "interval that excludes 0 marks a difference larger than learner sampling noise",
+        "in this data; it says nothing about learners outside it. `rr` is the",
+        "reciprocal rank (its mean is the MRR).",
+        "",
+        *_table(
+            frame,
+            [
+                "estimator", "metric", "policy", "reference_mean", "policy_mean",
+                "difference", "interval", "learners",
+            ],
+        ),
+        "",
+    ]
+
+
+def render_report(summary, manifest, differences=None):
     lines = [
         "# Recommender offline replay",
         "",
@@ -559,6 +793,23 @@ def render_report(summary, manifest):
             ],
         ),
         "",
+        "## Do the lists reach the learners' weak KCs?",
+        "",
+        "Weak-KC coverage@N: the share of a learner's weak KCs at the cutoff (evidence-",
+        "or prediction-based concern in the learner model) whose lesson or practice",
+        "activity is in the top N, averaged over learner-cutoffs with at least one weak",
+        "KC. The rules use the same screening, so this shows that they act on it, not",
+        "that the screening is right; the table above checks that.",
+        "",
+        *_table(
+            summary,
+            [
+                "estimator", "policy", "weak_kc_learner_cutoffs", "weak_kc_coverage_at_n",
+                "weak_kc_coverage_evidence", "weak_kc_coverage_prediction",
+            ],
+        ),
+        "",
+        *_differences_section(differences),
         "## How much is personalised, and how stable",
         "",
         *_table(
