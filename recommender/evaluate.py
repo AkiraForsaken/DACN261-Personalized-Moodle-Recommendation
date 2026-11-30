@@ -19,9 +19,13 @@ WHAT THE NUMBERS MEAN (and do not)
                                  rule that mirrors them agrees by construction.
                                  This is not evidence of benefit.
     weak-KC targeting            later accuracy on KCs recommended for
-                                 remediation vs the learner's other previously
-                                 answered KCs. Shows whether flagged KCs really
-                                 were weak. The strongest claim available offline.
+                                 remediation vs the learner's other KCs answered
+                                 beyond a check-in before the cutoff (a KC seen
+                                 only in a check-in is not yet taught, so it is
+                                 not comparable; reported apart). Prediction-based
+                                 flags are compared with the other not-yet-taught
+                                 KCs. Shows whether flagged KCs really were weak.
+                                 The strongest claim available offline.
     coverage / basis shares      how much of the output is personalised at all.
     stability                    overlap of a learner's list between cutoffs.
 
@@ -51,6 +55,7 @@ from .inputs import load_inputs
 
 DAY = 86_400
 ACTIVITY_CATEGORIES = ("content_view", "quiz_attempt")
+CHECKIN_ROLE = "checkin"  # collector quiz_role of a unit's check-in quiz
 
 
 def _read(path, **kwargs):
@@ -76,21 +81,38 @@ def load_activity_log(data_dir):
     return log.sort_values(["learner_id", "time"], kind="mergesort").reset_index(drop=True)
 
 
+def checkin_quiz_ids(data_dir):
+    """Quiz activity ids whose role is check-in (empty for a course without roles)."""
+    catalog = _read(Path(data_dir) / "activity_catalog.csv")
+    if catalog.empty or not {"activity_type", "activity_id", "quiz_role"} <= set(catalog.columns):
+        return set()
+    rows = catalog[catalog["activity_type"].eq("quiz") & catalog["quiz_role"].eq(CHECKIN_ROLE)]
+    return set(pd.to_numeric(rows["activity_id"], errors="coerce").dropna().astype(int))
+
+
 def load_answers(data_dir):
+    """(learner_id, kc_id, time, correct, checkin); ``checkin`` = answered in a check-in quiz."""
     answers = _read(
         Path(data_dir) / "question_answer_events.csv",
         dtype={"learner_id": str, "kc_id": str},
     )
     if answers.empty:
-        return pd.DataFrame(columns=["learner_id", "kc_id", "time", "correct"])
+        return pd.DataFrame(columns=["learner_id", "kc_id", "time", "correct", "checkin"])
+    checkins = checkin_quiz_ids(data_dir)
+    quiz = (
+        pd.to_numeric(answers["quiz_id"], errors="coerce")
+        if "quiz_id" in answers.columns
+        else pd.Series(np.nan, index=answers.index)
+    )
     return pd.DataFrame(
         {
             "learner_id": answers["learner_id"],
             "kc_id": answers["kc_id"],
             "time": pd.to_numeric(answers["timestamp"], errors="coerce"),
             "correct": pd.to_numeric(answers["correct"], errors="coerce"),
+            "checkin": quiz.isin(checkins),
         }
-    ).dropna()
+    ).dropna(subset=["learner_id", "kc_id", "time", "correct"])
 
 
 def choose_cutoffs(log, n_cutoffs):
@@ -152,24 +174,39 @@ def agreement_metrics(recommendations, upcoming, k=config.TOP_N):
 
 
 def targeting_metrics(recommendations, answers, cutoff):
-    """Later answers on KCs flagged for remediation vs other known KCs.
+    """Later answers on flagged KCs vs comparable KCs of the same learner.
+
+    A KC is *taught* for a learner when it has an answer before the cutoff
+    outside a check-in quiz (``answers["checkin"]``; a course without quiz
+    roles has none, so every answered KC counts as taught). A KC answered
+    only in a check-in was placed, not taught, and is easier to get wrong for
+    everyone, so it is no fair comparison for a KC flagged on evidence.
 
     Per learner with a remediation item: the KCs named by those items are
-    "targeted"; the learner's other KCs with answers before the cutoff are the
-    comparison. Counted are all answers at or after the cutoff. If the flags
-    carry information, accuracy on targeted KCs is lower.
+    "targeted"; the learner's other taught KCs are "other". The learner's
+    other KCs answered only in a check-in are counted apart ("checkin_only")
+    so the report shows what was left out. If the flags carry information,
+    accuracy on targeted KCs is lower than on "other".
 
-    The same is done for prediction-based items against the learner's other
-    KCs without earlier answers.
+    Prediction-based items name KCs the learner has not been taught yet; they
+    are compared with the learner's other not-yet-taught KCs ("untaught",
+    check-in-only or never answered). All answers at or after the cutoff count.
     """
-    before = answers[answers["time"] < cutoff]
-    after = answers[answers["time"] >= cutoff]
-    known = before.groupby("learner_id")["kc_id"].agg(set).to_dict()
+    is_checkin = (
+        answers["checkin"].astype(bool)
+        if "checkin" in answers.columns
+        else pd.Series(False, index=answers.index)
+    )
+    before = answers["time"] < cutoff
+    after = answers[~before]
+    taught = answers[before & ~is_checkin].groupby("learner_id")["kc_id"].agg(set).to_dict()
+    answered = answers[before].groupby("learner_id")["kc_id"].agg(set).to_dict()
     result = {
         key: 0
         for key in (
             "targeted_answers", "targeted_correct", "other_answers", "other_correct",
-            "predicted_answers", "predicted_correct", "unseen_answers", "unseen_correct",
+            "checkin_only_answers", "checkin_only_correct",
+            "predicted_answers", "predicted_correct", "untaught_answers", "untaught_correct",
         )
     }
     flagged = recommendations[recommendations["kc_id"].notna()]
@@ -181,24 +218,23 @@ def targeting_metrics(recommendations, answers, cutoff):
         flagged[flagged["basis"].eq(schemas.BASIS_PREDICTION)]
         .groupby("learner_id")["kc_id"].agg(set).to_dict()
     )
+
+    def add(prefix, group, mask):
+        result[f"{prefix}_answers"] += int(mask.sum())
+        result[f"{prefix}_correct"] += int(group.loc[mask, "correct"].sum())
+
     for learner_id, group in after.groupby("learner_id", sort=False):
-        seen = known.get(learner_id, set())
+        known = taught.get(learner_id, set())
+        placed_only = answered.get(learner_id, set()) - known
         targets = remediation.get(learner_id)
         if targets:
-            is_target = group["kc_id"].isin(targets)
-            is_other = group["kc_id"].isin(seen - targets)
-            result["targeted_answers"] += int(is_target.sum())
-            result["targeted_correct"] += int(group.loc[is_target, "correct"].sum())
-            result["other_answers"] += int(is_other.sum())
-            result["other_correct"] += int(group.loc[is_other, "correct"].sum())
+            add("targeted", group, group["kc_id"].isin(targets))
+            add("other", group, group["kc_id"].isin(known - targets))
+            add("checkin_only", group, group["kc_id"].isin(placed_only - targets))
         guesses = predicted.get(learner_id)
         if guesses:
-            is_guess = group["kc_id"].isin(guesses)
-            is_unseen = ~group["kc_id"].isin(seen | guesses)
-            result["predicted_answers"] += int(is_guess.sum())
-            result["predicted_correct"] += int(group.loc[is_guess, "correct"].sum())
-            result["unseen_answers"] += int(is_unseen.sum())
-            result["unseen_correct"] += int(group.loc[is_unseen, "correct"].sum())
+            add("predicted", group, group["kc_id"].isin(guesses))
+            add("untaught", group, ~group["kc_id"].isin(known | guesses))
     return result
 
 
@@ -423,13 +459,19 @@ def summarize(metrics):
                 ),
                 "other_kc_later_accuracy": _rate(total["other_correct"], total["other_answers"]),
                 "targeted_answers": int(total["targeted_answers"]),
+                "other_answers": int(total["other_answers"]),
+                "checkin_only_kc_later_accuracy": _rate(
+                    total["checkin_only_correct"], total["checkin_only_answers"]
+                ),
+                "checkin_only_answers": int(total["checkin_only_answers"]),
                 "predicted_kc_later_accuracy": _rate(
                     total["predicted_correct"], total["predicted_answers"]
                 ),
-                "unseen_kc_later_accuracy": _rate(
-                    total["unseen_correct"], total["unseen_answers"]
+                "untaught_kc_later_accuracy": _rate(
+                    total["untaught_correct"], total["untaught_answers"]
                 ),
                 "predicted_answers": int(total["predicted_answers"]),
+                "untaught_answers": int(total["untaught_answers"]),
                 "stability_jaccard": (
                     round(
                         float(
@@ -494,16 +536,26 @@ def render_report(summary, manifest):
         "## Were the flagged KCs really weak?",
         "",
         "Later accuracy on KCs named by remediation items against the learner's other",
-        "previously answered KCs, and on KCs named by prediction-based items against",
-        "the learner's other not-yet-answered KCs. Lower on the flagged side means the",
-        "flags carry information. Baselines flag no KC.",
+        "KCs answered beyond a check-in before the cutoff (`other`). KCs answered only",
+        "in a check-in are placed, not taught, so they are not comparable and are shown",
+        "apart (`checkin_only`). KCs named by prediction-based items are compared with",
+        "the learner's other not-yet-taught KCs (`untaught`). Lower on the flagged side",
+        "means the flags carry information. Baselines flag no KC.",
         "",
         *_table(
             summary[summary["policy"].eq("rules")],
             [
-                "estimator", "targeted_kc_later_accuracy", "other_kc_later_accuracy",
-                "targeted_answers", "predicted_kc_later_accuracy",
-                "unseen_kc_later_accuracy", "predicted_answers",
+                "estimator", "targeted_kc_later_accuracy", "targeted_answers",
+                "other_kc_later_accuracy", "other_answers",
+                "checkin_only_kc_later_accuracy", "checkin_only_answers",
+            ],
+        ),
+        "",
+        *_table(
+            summary[summary["policy"].eq("rules")],
+            [
+                "estimator", "predicted_kc_later_accuracy", "predicted_answers",
+                "untaught_kc_later_accuracy", "untaught_answers",
             ],
         ),
         "",

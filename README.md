@@ -106,6 +106,12 @@ Details: [learner_model/docs/mapping_documentation.md](learner_model/docs/mappin
 
 A trained model scores only the learner population and the question mapping
 it was trained on; everyone else gets BKT.
+
+Planned: today BKT uses the same fixed parameters for every KC. Once the
+course has enough answers, BKT will be fitted per KC on the course's own
+learners, and a deep model will be promoted only if it beats both fitted BKT
+and a logistic baseline with a paired-bootstrap interval above zero. A
+placement before the first activity is future work.
 [knowledge_engine/README.md](knowledge_engine/README.md)
 
 The choice of AKT is justified separately, by a benchmark of five deep models
@@ -191,7 +197,9 @@ design choices, not calibrated values.
 
 The Moodle plugins live in the `moodle` submodule (a Moodle 5.2 fork) under
 `public/local/microlearning` and `public/blocks/microlearning`; the local
-Docker setup is the `moodle-docker` submodule.
+Docker setup is the `moodle-docker` submodule. `deploy/demo/` is the
+single-server demo deployment (upstream Moodle + the two plugins + the engine
+behind HTTPS), [deploy/demo/README.md](deploy/demo/README.md).
 
 ### One workspace per course
 

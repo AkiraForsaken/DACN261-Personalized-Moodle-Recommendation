@@ -100,7 +100,36 @@ def test_targeting_compares_flagged_kcs_with_the_learners_other_known_kcs():
     assert (result["targeted_answers"], result["targeted_correct"]) == (2, 1)  # K1 later
     assert (result["other_answers"], result["other_correct"]) == (2, 2)  # K2 later
     assert (result["predicted_answers"], result["predicted_correct"]) == (1, 0)  # K3
-    assert result["unseen_answers"] == 0
+    assert result["untaught_answers"] == 0
+    assert result["checkin_only_answers"] == 0  # no quiz roles: every answered KC is taught
+
+
+def test_targeting_leaves_check_in_only_kcs_out_of_the_comparison():
+    # K1 flagged; K2 taught (practice answer); K4 answered only in a check-in;
+    # K3 predicted; K5 never answered before the cutoff.
+    answers = pd.DataFrame(
+        {
+            "learner_id": ["a"] * 9,
+            "kc_id": ["K1", "K2", "K4", "K1", "K2", "K4", "K4", "K3", "K5"],
+            "time": [10, 20, 30, 200, 210, 220, 230, 240, 250],
+            "correct": [0, 1, 0, 0, 1, 0, 1, 0, 1],
+            "checkin": [False, False, True, False, False, False, False, False, False],
+        }
+    )
+    recs = _recs(
+        [
+            ("a", 1, 5, "K1", schemas.REVIEW_WEAK_KC),
+            ("a", 2, 6, "K3", schemas.PREPARE_PREDICTED_DIFFICULTY),
+        ]
+    )
+    result = targeting_metrics(recs, answers, cutoff=100)
+
+    assert (result["targeted_answers"], result["targeted_correct"]) == (1, 0)  # K1
+    assert (result["other_answers"], result["other_correct"]) == (1, 1)  # K2 only
+    assert (result["checkin_only_answers"], result["checkin_only_correct"]) == (2, 1)  # K4
+    assert (result["predicted_answers"], result["predicted_correct"]) == (1, 0)  # K3
+    # Not yet taught, other than the prediction: K4 (check-in only) and K5 (new).
+    assert (result["untaught_answers"], result["untaught_correct"]) == (3, 2)
 
 
 def test_coverage_stability_and_summary():

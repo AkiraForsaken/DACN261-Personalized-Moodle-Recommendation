@@ -12,7 +12,7 @@ instance, in one of two layouts (`build-course --layout`):
 with feedback, check, review): every activity except the check-in and the
 review concerns one KC, so a failed check points at one KC. It is built as
 course 12 (rebuilt 2026-11-22; the earlier one-check-per-KC version was
-course 11, archived in `courses/local/11/`). `dimension` is the original
+course 11, deleted by that rebuild). `dimension` is the original
 course (id 10), kept as the mixed-quiz baseline. Both use the same check
 questions, KC question categories and lessons; only `kc` uses the practice
 pool, the question tags and the quiz roles. It is built and fills it with simulated learners whose quiz
