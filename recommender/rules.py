@@ -175,16 +175,88 @@ def _released(learner, course, quiz_module):
     )
 
 
+import contextvars
+
+# The two rules on behaviour logs added in recommender 1.4.0 (absence, early
+# stuck). The replay switches them off for the "rules_without_context" policy,
+# which is recommender 1.3.0, to show what they change.
+CONTEXT_RULES = contextvars.ContextVar("context_rules", default=True)
+
+
+def spinning_without_gain(learner, course, quiz_module, streak):
+    """Wheel-spinning seen early: the check failed ``STUCK_NO_GAIN_FAILS`` times in
+    a row, a lesson of its KCs was reread between the last two attempts, and
+    the score did not go up. Retrying the same way is then unlikely to help,
+    so the learner is treated as stuck before the 3-failure cap.
+    """
+    if streak < config.STUCK_NO_GAIN_FAILS or not CONTEXT_RULES.get():
+        return False
+    state = learner.activity(quiz_module)
+    scores = [v for v in (state.scores if state else ()) if v is not None]
+    if len(scores) < 2 or scores[-1] > scores[-2]:
+        return False
+    previous, latest = state.attempts[-2][0], state.attempts[-1][0]
+    return any(
+        learner.activity(course.lesson_of_kc.get(kc_id)) is not None
+        and learner.activity(course.lesson_of_kc.get(kc_id)).viewed_between(previous, latest)
+        for kc_id in course.kcs_of_quiz.get(quiz_module, [])
+    )
+
+
 def stuck_quizzes(learner, course):
-    """``{quiz_module: failed_in_a_row}`` of check quizzes at the retry cap."""
+    """``{quiz_module: failed_in_a_row}`` of check quizzes the learner is stuck on.
+
+    Stuck = at the retry cap (``MAX_FAILED_CHECK_ATTEMPTS`` failures in a row),
+    or earlier when ``spinning_without_gain``; released by passing another
+    check quiz since.
+    """
     stuck = {}
     for module_id, state in learner.activities.items():
         if state.status != STATUS_FAILED or not course.is_check_quiz(module_id):
             continue
         streak = failed_streak(learner, module_id)
-        if streak >= config.MAX_FAILED_CHECK_ATTEMPTS and not _released(learner, course, module_id):
+        if _released(learner, course, module_id):
+            continue
+        if streak >= config.MAX_FAILED_CHECK_ATTEMPTS or spinning_without_gain(
+            learner, course, module_id, streak
+        ):
             stuck[module_id] = streak
     return stuck
+
+
+def absence_candidate(learner, course, now):
+    """``refresh_after_absence``: back after ``ABSENCE_DAYS`` or more away.
+
+    One short practice of the KC the learner answered most recently, before
+    anything new: BKT keeps a KC's state unchanged however long the learner
+    was away, while people forget. The practice quiz where the course has
+    one, else the KC's check quiz. None if the rule does not apply.
+    """
+    last = learner.last_active
+    if now is None or last is None or not CONTEXT_RULES.get():
+        return None
+    days = (float(now) - float(last)) / 86_400
+    if days < config.ABSENCE_DAYS:
+        return None
+    answered = [
+        (state.last_attempt, kc_id, state)
+        for kc_id, state in learner.kcs.items()
+        if state.attempts and state.last_attempt is not None
+    ]
+    if not answered:
+        return None
+    _, kc_id, state = max(answered)
+    quiz = course.practice_of_kc.get(kc_id) or course.quiz_of_kc.get(kc_id)
+    if quiz is None:
+        return None
+    return Candidate(
+        module_id=quiz,
+        reason_code=schemas.REFRESH_AFTER_ABSENCE,
+        kc_id=kc_id,
+        priority=(-1,),
+        evidence={**_kc_evidence(kc_id, state), "days_away": int(days),
+                  "absence_days_threshold": config.ABSENCE_DAYS},
+    )
 
 
 def _prerequisites(learner, course, quiz_module, weak, since, exclude=()):
@@ -238,9 +310,16 @@ def _prerequisite_candidate(pick, quiz_module, priority=(), trigger=None):
     )
 
 
-def remediation_candidates(learner, course, low_accuracy):
-    """Revise / retry / review / practise candidates, unranked."""
+def remediation_candidates(learner, course, low_accuracy, now=None):
+    """Revise / retry / review / practise / refresh candidates, unranked.
+
+    ``now`` (Unix seconds) is the moment the list is made for: the replay's
+    cutoff, or the time of a live run. None switches the absence rule off.
+    """
     candidates, covered = [], set()
+    refresh = absence_candidate(learner, course, now)
+    if refresh is not None:
+        candidates.append(refresh)
 
     failed_quizzes = sorted(
         (

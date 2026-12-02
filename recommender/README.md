@@ -33,7 +33,7 @@ python recommend.py evaluate --course <id>          # offline replay against bas
 | `weak_areas.csv` | learner model | which KCs are a concern, and on what basis |
 | `learner_kc_state.csv` | learner model | answers, observed accuracy, prediction, last answer time |
 | `learner_activity_state.csv` | learner model | failed and passed quizzes, lesson views and their times |
-| `learner_profile.csv` | learner model | population, estimator phase |
+| `learner_profile.csv` | learner model | population, estimator stage |
 | `build_manifest.json` | learner model | cutoff, mapping version, thresholds, input hashes |
 | `activity_catalog.csv`, `kc_activity_map.csv` | collector | course order; KC to lesson and to practice quiz |
 
@@ -51,6 +51,7 @@ from another export (after a course rebuild every course-module id changes).
 | `revisit_prerequisite` | a quiz was failed again although a weak KC's lesson was read between the last two attempts | up to 2 lessons of the same dimension in earlier units, weak or not assessed, nearest unit first | evidence |
 | `review_weak_kc` | evidence-based concern on a KC outside a failed quiz; lesson not read since the last answer | lesson | evidence |
 | `practice_weak_kc` | same, lesson read since | the KC's practice quiz (layout kc), else its check quiz | evidence |
+| `refresh_after_absence` (1.4.0) | the learner has been away at least `ABSENCE_DAYS` (7) days, measured at the list's reference time (the cutoff in the replay, else the latest activity in the export) | the practice quiz (else check quiz) of the KC answered most recently, first in the list | evidence (the learner's own activity record) |
 | `challenge_strong_kc` | a KC with at least 5 answers at observed accuracy 0.80 or more, its check passed, its challenge quiz never attempted (at most 1, the most recently checked KC) | the KC's challenge quiz (hard pool questions), second in the forward items | evidence |
 | `prepare_predicted_difficulty` | prediction-based concern on a KC of the quiz the learner is about to take; lesson not read | lesson | prediction |
 | `continue_course` | always | next open activity, from the learner's current unit | course order |
@@ -92,12 +93,25 @@ says the learner may move on. Passing another check quiz afterwards releases
 it for one more retry. The precomputed branch of a failure that would reach
 the cap has no retry row. The manifest counts `learners_at_retry_cap`.
 
+**Stuck early, without gain (1.4.0).** A check quiz also counts as stuck after
+`STUCK_NO_GAIN_FAILS` (2) failures in a row when a lesson of its KCs was reread
+between the last two attempts and the score did not rise
+(`rules.spinning_without_gain`): rereading did not help, so retrying the same
+way is unlikely to (the "wheel-spinning" pattern). The rest is the retry-cap
+behaviour above; the sentence says that rereading did not raise the score.
+
+**Which logs the rules read.** Answers and scores (every remediation rule),
+lesson views (`revise_before_retry`, `review_weak_kc` vs `practice_weak_kc`,
+`revisit_prerequisite`, the early stuck rule), attempt sequences (retry cap,
+early stuck rule) and time away (`refresh_after_absence`). Reading time is not
+used: Moodle does not record it, only the gap to the next event.
+
 Two deliberate restrictions:
 
 - **Predictions only prepare for the upcoming quiz.** A deep model can flag
   most of the course for one learner. Sending a Unit 1 learner to Unit 7 on
   that basis would be neither explainable nor useful.
-- **A Phase 1 prior never produces a recommendation.** The learner model
+- **A cold-start prior never produces a recommendation.** The learner model
   raises no prediction-based concern from the cold-start prior that all new
   learners share, so a new learner gets `start_course` / `continue_course`.
 
@@ -153,7 +167,7 @@ learners have at least one evidence- or prediction-based item.
 
 ## Evaluation
 
-`recommend.py evaluate --course <id> --cutoffs 6 --horizon-days 7` replays the
+`recommend.py evaluate --course <id> --cutoffs 6 --horizon-days 7` (code in `experiments/replay/evaluate.py`) replays the
 pipeline at past cutoffs (knowledge states up to T-1, learner model strictly
 before T) and compares `rules` with five comparison policies
 (`baselines.py`). All of them skip completed activities, so they differ only
@@ -197,8 +211,10 @@ Results on simulated learners describe the simulator, not real learners.
 - Nobody followed these recommendations: the replay measures agreement and
   targeting, not learning gain. Any effect of lessons on simulated answers is
   a generator assumption (`--lesson-gain`).
-- The recommender does not use recency or spacing. Simulated activity is
-  backdated, so "days since last activity" is not meaningful there.
+- Time away is used only by `refresh_after_absence`, with a fixed threshold.
+  Real learners (EdNet-KT3) answer a KC less accurately the longer the gap
+  since their last answer on it (experiments/context_rules/absence.py); that
+  is an association, and 7 days is a design choice, not a fitted value.
 
 ## Files
 

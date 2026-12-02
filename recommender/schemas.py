@@ -63,6 +63,7 @@ RETRY_QUIZ = "retry_quiz"
 REVISIT_PREREQUISITE = "revisit_prerequisite"
 REVIEW_WEAK_KC = "review_weak_kc"
 PRACTICE_WEAK_KC = "practice_weak_kc"
+REFRESH_AFTER_ABSENCE = "refresh_after_absence"
 CHALLENGE_STRONG_KC = "challenge_strong_kc"
 PREPARE_PREDICTED_DIFFICULTY = "prepare_predicted_difficulty"
 CONTINUE_COURSE = "continue_course"
@@ -80,6 +81,8 @@ REASON_CODES = {
     REVISIT_PREREQUISITE: BASIS_EVIDENCE,
     REVIEW_WEAK_KC: BASIS_EVIDENCE,
     PRACTICE_WEAK_KC: BASIS_EVIDENCE,
+    # Rests on the learner's own activity record (how long since they last studied).
+    REFRESH_AFTER_ABSENCE: BASIS_EVIDENCE,
     CHALLENGE_STRONG_KC: BASIS_EVIDENCE,
     PREPARE_PREDICTED_DIFFICULTY: BASIS_PREDICTION,
     CONTINUE_COURSE: BASIS_COURSE_ORDER,
@@ -102,6 +105,7 @@ REASON_GROUPS = {
     REVISIT_PREREQUISITE: GROUP_REMEDIATION,
     REVIEW_WEAK_KC: GROUP_REMEDIATION,
     PRACTICE_WEAK_KC: GROUP_REMEDIATION,
+    REFRESH_AFTER_ABSENCE: GROUP_REMEDIATION,
     # Harder practice on a strong KC: a way forward, not remediation.
     CHALLENGE_STRONG_KC: GROUP_FORWARD,
     PREPARE_PREDICTED_DIFFICULTY: GROUP_PREPARE,
@@ -119,6 +123,7 @@ REMEDIATION_CODES = (
     REVISIT_PREREQUISITE,
     REVIEW_WEAK_KC,
     PRACTICE_WEAK_KC,
+    REFRESH_AFTER_ABSENCE,
 )
 
 # What a contingency branch may hold: revise the quiz's lessons, revisit an

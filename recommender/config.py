@@ -16,7 +16,7 @@ RECOMMENDATIONS_FILE = "recommendations.csv"
 MANIFEST_FILE = "recommendation_manifest.json"
 
 # Bump when rules, ranking or reason texts change; stored on every row.
-RECOMMENDER_VERSION = "1.3.0"
+RECOMMENDER_VERSION = "1.4.0"
 
 # --- list shape --------------------------------------------------------------
 TOP_N = 5  # recommendations per learner
@@ -45,6 +45,17 @@ MAX_PREREQUISITES = 2
 # learner move on; the teacher sees the quiz as "stuck" in the evidence. The
 # quiz is offered again once the learner passes another check quiz.
 MAX_FAILED_CHECK_ATTEMPTS = 3
+# Earlier "stuck" signal (wheel-spinning): a
+# check failed this many times in a row, with a KC lesson reread in between and
+# no gain in score, counts as stuck before the cap. Design choice, not fitted.
+STUCK_NO_GAIN_FAILS = 2
+
+# --- coming back after a break ------------------------------------------------
+# A learner away for at least this many days first gets one short practice of
+# the KC they last studied (refresh_after_absence). BKT does not model
+# forgetting; this is the rule-level stand-in. Design choice, checked against
+# real learners in experiments/context_rules/absence.py.
+ABSENCE_DAYS = 7
 
 # --- challenge (layout kc: one challenge quiz per KC) ----------------------------
 # A KC counts as strong enough for harder practice with at least this many

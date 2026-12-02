@@ -5,7 +5,7 @@ probability. A recommendation that rests on a prediction says so. The numbers
 behind each sentence stay in the row's ``evidence`` for the teacher view.
 """
 
-from . import schemas
+from . import config, schemas
 
 
 def _quoted(name):
@@ -66,8 +66,13 @@ def reason_text(candidate, course):
         return _contingent_text(code, evidence, course, kc, quiz_name, answers)
     if code == schemas.REVISIT_PREREQUISITE and evidence.get("retry_cap_reached"):
         tries = evidence.get("quiz_failed_in_a_row")
+        no_gain = (
+            " and rereading did not raise your score"
+            if tries is not None and tries < config.MAX_FAILED_CHECK_ATTEMPTS
+            else ""
+        )
         return (
-            f"You have not passed {quiz_name} in {tries} tries. Leave it for now: "
+            f"You have not passed {quiz_name} in {tries} tries{no_gain}. Leave it for now: "
             f"this lesson on {kc}, from an earlier unit, comes before it. You can "
             "come back to the quiz after you have passed another one."
         )
@@ -100,6 +105,13 @@ def reason_text(candidate, course):
         return (
             f"You answered {answers} on {kc} correctly and have read its lesson since. "
             "Practise it again in this quiz."
+        )
+    if code == schemas.REFRESH_AFTER_ABSENCE:
+        days = evidence.get("days_away")
+        did = f" (you answered {answers} correctly)" if answers else ""
+        return (
+            f"Welcome back: your last study was {days} days ago. Before going on, "
+            f"refresh {kc}, the topic you worked on last{did}, with this short practice."
         )
     if code == schemas.CHALLENGE_STRONG_KC:
         return (

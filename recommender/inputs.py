@@ -55,6 +55,9 @@ class ActivityState:
     attempts: tuple = ()
     # Every view (Unix seconds), oldest first.
     view_times: tuple = ()
+    # Quizzes: the normalised score of every attempt, oldest first (same order
+    # as ``attempts``; None where unknown).
+    scores: tuple = ()
 
     def viewed_between(self, start, end):
         """Was the activity viewed after ``start`` and before ``end``?"""
@@ -102,6 +105,13 @@ class LearnerState:
     def is_done(self, module_id):
         state = self.activities.get(module_id)
         return state is not None and state.done
+
+    @property
+    def last_active(self):
+        """Unix seconds of the learner's latest view, attempt or answer, or None."""
+        times = [s.last_touched for s in self.activities.values() if s.last_touched is not None]
+        times += [k.last_attempt for k in self.kcs.values() if k.last_attempt is not None]
+        return max(times) if times else None
 
     @property
     def last_touched_module(self):
@@ -181,6 +191,10 @@ def _attach_history(learners, quiz_attempts, data_dir, as_of):
         cutoff = _seconds(pd.Series([as_of])).iloc[0]
     if not quiz_attempts.empty:
         frame = quiz_attempts.assign(
+            score=pd.to_numeric(
+                quiz_attempts.get("normalized_score", pd.Series(index=quiz_attempts.index, dtype=float)),
+                errors="coerce",
+            ),
             finished=_seconds(quiz_attempts["finished_at"]),
             passed_flag=pd.to_numeric(quiz_attempts["passed"], errors="coerce").fillna(0).astype(int),
             cmid=pd.to_numeric(quiz_attempts["course_module_id"], errors="coerce"),
@@ -194,6 +208,7 @@ def _attach_history(learners, quiz_attempts, data_dir, as_of):
                 state.attempts = tuple(
                     (float(t), bool(p)) for t, p in zip(rows["finished"], rows["passed_flag"])
                 )
+                state.scores = tuple(None if pd.isna(v) else float(v) for v in rows["score"])
     events = _read(
         Path(data_dir) / "learning_events.csv",
         usecols=lambda c: c in {"learner_id", "course_module_id", "event_category", "timestamp_unix"},
