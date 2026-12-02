@@ -1,9 +1,9 @@
 """Attach the generator's probabilities and Moodle user ids to a saved plan.
 
-A plan written by ``simulate-learners`` (before 2026-11-18) holds every answer
+A plan written by an older ``simulate-learners`` holds every answer
 but not the probability it was drawn with, and not the Moodle account it was
 injected into. Both are needed to compute the oracle AUC on the gate's own
-targets (``knowledge_engine.oracle``). The plan is seeded, so it can be made
+targets (``experiments.course_gate.oracle``). The plan is seeded, so it can be made
 again: ``annotate_plan`` regenerates it with the recorded settings and the
 course's current structure, **requires every learner, attempt and answer to be
 identical**, then copies ``p_correct`` onto the stored answers and adds

@@ -46,7 +46,8 @@ LEAKAGE CONTROLS
 
     estimator "bkt"     BKT has no trained weights, so states at T know nothing
                         after T. Scored on every learner.
-    estimator "active"  a promoted deep model was trained on the full period,
+    estimator "active"  the course's active trained estimator (fitted BKT or a
+                        promoted deep model): fitted on the full period,
                         so its weights have seen the future of its training
                         learners. It is scored only on its held-out test
                         learners (split_assignments.csv).
@@ -60,9 +61,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config, schemas
-from .generate import POLICIES, PERSONALISED_BASES, recommend_all
-from .inputs import load_inputs
+from knowledge_engine.phase import stage_name
+from recommender import config, schemas
+from recommender.generate import POLICIES, PERSONALISED_BASES, recommend_all
+from recommender.inputs import load_inputs
 
 DAY = 86_400
 ACTIVITY_CATEGORIES = ("content_view", "quiz_attempt")
@@ -371,7 +373,12 @@ def targeting_metrics(recommendations, answers, cutoff):
     }
     flagged = recommendations[recommendations["kc_id"].notna()]
     remediation = (
-        flagged[flagged["reason_code"].isin(schemas.REMEDIATION_CODES)]
+        # Weakness flags only: the absence refresher names the KC studied
+        # last, not a weak one, so it is no flag of weakness.
+        flagged[
+            flagged["reason_code"].isin(schemas.REMEDIATION_CODES)
+            & flagged["reason_code"].ne(schemas.REFRESH_AFTER_ABSENCE)
+        ]
         .groupby("learner_id")["kc_id"].agg(set).to_dict()
     )
     predicted = (
@@ -456,6 +463,26 @@ def _snapshot(data_dir, work_dir, cutoff, force_estimator, active_model_file):
     return load_inputs(profile_dir, data_dir)
 
 
+def learner_population(data_dir):
+    """'simulated', 'real' or 'mixed' from the roster's is_simulated flags."""
+    roster = _read(Path(data_dir) / "learner_roster.csv")
+    if roster.empty or "is_simulated" not in roster.columns:
+        return "unknown"
+    flags = set(pd.to_numeric(roster["is_simulated"], errors="coerce").dropna().astype(int))
+    if flags == {1}:
+        return "simulated"
+    if flags == {0}:
+        return "real"
+    return "mixed" if flags else "unknown"
+
+
+def _source(data_dir):
+    path = Path(data_dir) / "collection_manifest.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8")).get("source")
+
+
 def _rate(numerator, denominator):
     return round(numerator / denominator, 4) if denominator else None
 
@@ -494,6 +521,15 @@ def evaluate(
     for estimator in estimators:
         if estimator == "bkt":
             variants.append(("bkt", "bkt", None))
+            continue
+        if active.get("estimator") == "bkt_fitted":
+            # Fitted BKT is a trained estimator too: its per-KC parameters saw
+            # the whole period, so it is scored on the held-out learners only.
+            held_out = _held_out_learners(split_file)
+            if held_out:
+                variants.append(("bkt_fitted", None, held_out))
+            else:
+                notes.append(f"Estimator 'bkt_fitted' skipped: no held-out learners in {split_file}.")
             continue
         if active.get("phase") != 3:
             notes.append(
@@ -615,6 +651,8 @@ def evaluate(
             key: active.get(key) for key in ("phase", "estimator", "training_population")
         },
         "notes": notes,
+        "learner_population": learner_population(data_dir),
+        "data_source": _source(data_dir) or "moodle",
     }
     (output_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -733,6 +771,25 @@ def _differences_section(differences):
     ]
 
 
+def _population_caveat(manifest):
+    population = manifest.get("learner_population")
+    if population == "simulated" or population == "mixed":
+        return [
+            "Simulated learners describe the simulator: it makes learners revise after",
+            "failing and move forward in course order, so policies built on the same",
+            "habits agree by construction.",
+        ]
+    if population == "real" and manifest.get("data_source") not in (None, "moodle"):
+        return [
+            f"Real learners from a public log (`{manifest.get('data_source')}`), converted",
+            "into an offline course workspace. They navigated with another system (its",
+            "own recommender and menus), so agreement favours policies that copy the",
+            "cohort's habits (popularity, item-CF). The course order of the workspace is",
+            "synthetic: course-order results are not meaningful there.",
+        ]
+    return []
+
+
 def render_report(summary, manifest, differences=None):
     lines = [
         "# Recommender offline replay",
@@ -740,12 +797,17 @@ def render_report(summary, manifest, differences=None):
         f"- Generated: `{manifest['generated_at']}`; recommender `{manifest['recommender_version']}`",
         f"- {len(manifest['cutoffs'])} cutoffs, horizon {manifest['horizon_days']} days, "
         f"top {manifest['top_n']}",
-        f"- Active estimator: phase {manifest['active_model'].get('phase')}, trained on "
+        f"- Active estimator: {stage_name(manifest['active_model'].get('phase'))} "
+        f"({manifest['active_model'].get('estimator')}), trained on "
         f"`{manifest['active_model'].get('training_population')}` learners",
         *[f"- Note: {note}" for note in manifest["notes"]],
         "",
+        f"- Learners: {manifest.get('learner_population', 'unknown')}; data source "
+        f"`{manifest.get('data_source', 'moodle')}`",
+        "",
         "Learners in this replay did not see any recommendation. Nothing below is",
-        "evidence that recommendations help; simulated learners describe the simulator.",
+        "evidence that recommendations help.",
+        *_population_caveat(manifest),
         "",
     ]
     if summary.empty:
@@ -755,15 +817,14 @@ def render_report(summary, manifest, differences=None):
         "",
         "Share of active learner-cutoffs where a recommended activity was among the",
         "learner's next activities (`hit_at_n`), its reciprocal rank (`mrr`), and where",
-        "the learner's very next activity was in the list (`first_next_hit`). The",
-        "simulator makes learners revise after failing and move forward in course",
-        "order, so policies built on the same habits agree by construction.",
+        "the learner's very next activity was in the list (`first_next_hit`). It",
+        "measures agreement with what learners did, not whether it helped them.",
         "",
         *_table(summary, ["estimator", "policy", "active_learner_cutoffs", "hit_at_n", "mrr", "first_next_hit"]),
         "",
         "Standard top-N ranking metrics over the same relevant set (the activities",
         "opened in the horizon, binary relevance): precision, recall and NDCG at N.",
-        "Same caveat: they measure agreement with the simulator's navigation.",
+        "Same caveat: they measure agreement with the learners' navigation.",
         "",
         *_table(summary, ["estimator", "policy", "precision_at_n", "recall_at_n", "ndcg_at_n"]),
         "",

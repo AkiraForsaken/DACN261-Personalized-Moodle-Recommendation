@@ -7,14 +7,14 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from knowledge_tracing.analysis import (
+from experiments.kt_benchmark.analysis import (
     attach_predictions,
     auc_by,
     position_bin,
     scored_targets,
     training_curve,
 )
-from knowledge_tracing.tune import sample_trials
+from experiments.kt_benchmark.tune import sample_trials
 
 ROOT = Path(__file__).resolve().parents[1]
 

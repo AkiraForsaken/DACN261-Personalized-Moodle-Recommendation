@@ -18,7 +18,7 @@ intervals and paired AUC differences. Nothing is trained except the BKT grid
 fit and the logistic regression.
 
     KT_COURSE_DIR=data/benchmarks/ednet_kt1_5000/kt \
-        python knowledge_tracing/hardening.py --dataset-name ednet_kt1
+        python experiments/kt_benchmark/hardening.py --dataset-name ednet_kt1
 
 For english_kt the curated predictions in knowledge_tracing/artifacts/ are
 only READ; the report goes to data/benchmarks/english_kt/evaluation/, so
@@ -37,8 +37,9 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parents[1]
+sys.path[:0] = [str(_HERE), str(_ROOT / "knowledge_tracing"), str(_ROOT)]
 
 from evaluate import (
     EPS,

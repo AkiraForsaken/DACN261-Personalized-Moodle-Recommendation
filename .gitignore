@@ -220,7 +220,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # -------------------------------
-experiment/
+experiments/archive/
 
 data/
 artifacts/

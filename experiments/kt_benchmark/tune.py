@@ -15,7 +15,7 @@ tuning table shows how much each model gained from the search.
 
 Usage (KT_COURSE_DIR names the workspace):
     KT_COURSE_DIR=data/benchmarks/english_kt/kt \\
-        python knowledge_tracing/tune.py --dataset-name english_bench --models dkvmn saint
+        python experiments/kt_benchmark/tune.py --dataset-name english_bench --models dkvmn saint
 
 Writes <workspace>/artifacts/tuning/<model>/trial<i>/{train.log,run_summary.json}
 (checkpoints deleted) and <workspace>/artifacts/tuning/tuning_results.csv.
@@ -29,7 +29,9 @@ import random
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parents[1]
+sys.path[:0] = [str(_HERE), str(_ROOT / "knowledge_tracing"), str(_ROOT)]
 from kt_common import (  # noqa: E402
     EMB_TYPE,
     dataset_artifacts_dir,

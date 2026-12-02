@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from knowledge_engine.bkt import BKTParams, bkt_step, fit_bkt_params
-from knowledge_tracing.datasets import ednet_kt1
+from experiments.kt_benchmark.datasets import ednet_kt1
 from knowledge_tracing.prepare_data import (
     REQUIRED_COLUMNS,
     build_maps,

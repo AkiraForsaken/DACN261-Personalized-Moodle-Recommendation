@@ -3,9 +3,9 @@
 Build the Chapter 4 notebook series (10-15) from this script, so the notebooks
 stay reviewable as code and can be regenerated after a change.
 
-    .venv-kt/bin/python knowledge_tracing/notebooks/build_notebooks.py          # all
-    .venv-kt/bin/python knowledge_tracing/notebooks/build_notebooks.py 14 15    # only these
-    .venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace knowledge_tracing/notebooks/1[0-5]_*.ipynb
+    .venv-kt/bin/python experiments/kt_benchmark/notebooks/build_notebooks.py          # all
+    .venv-kt/bin/python experiments/kt_benchmark/notebooks/build_notebooks.py 14 15    # only these
+    .venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/kt_benchmark/notebooks/1[0-5]_*.ipynb
 
 10  EdNet-KT1: data source and pre-processing          (CPU)
 11  EdNet-KT1: exploratory data analysis               (CPU)
@@ -27,7 +27,7 @@ ONLY = set(sys.argv[1:])
 HERE = Path(__file__).resolve().parent
 
 COLAB_NOTE = """**Where to run.** Locally (recommended): `.venv-kt` with `requirements-analysis.txt`, started from the repository; no GPU needed.
-**On Colab (CPU runtime is enough):** upload `ednet_colab_bundle.zip` (built by `knowledge_tracing/make_colab_bundle.py`) to `MyDrive/ednet_kt1/`; the training runs already live in `MyDrive/ednet_kt1/data/benchmarks/` (for the English run, upload `data/benchmarks/english_kt/` there too). Then *Runtime → Run all*: the first cell mounts Drive, unpacks the bundle and links the benchmark folder. Figures and tables are written to `data/benchmarks/report/` (on Drive when on Colab)."""
+**On Colab (CPU runtime is enough):** upload `ednet_colab_bundle.zip` (built by `experiments/kt_benchmark/make_colab_bundle.py`) to `MyDrive/ednet_kt1/`; the training runs already live in `MyDrive/ednet_kt1/data/benchmarks/` (for the English run, upload `data/benchmarks/english_kt/` there too). Then *Runtime → Run all*: the first cell mounts Drive, unpacks the bundle and links the benchmark folder. Figures and tables are written to `data/benchmarks/report/` (on Drive when on Colab)."""
 
 SETUP = """import sys, os
 if "google.colab" in sys.modules:
@@ -47,7 +47,7 @@ if "google.colab" in sys.modules and not (_root / "knowledge_tracing").is_dir():
             _m = _t.mktime(_i.date_time + (0, 0, -1))
             os.utime(_p, (_m, _m))
     _root = Path("/content/ednet")
-sys.path[:0] = [str(_root), str(_root / "knowledge_tracing")]
+sys.path[:0] = [str(_root), str(_root / "knowledge_tracing"), str(_root / "experiments" / "kt_benchmark")]
 import report_utils as ru
 ROOT = ru.setup()
 ru.style()
@@ -345,7 +345,7 @@ ru.save_table(side, "kt_datasets_side_by_side", "The two benchmark logs", "tab:k
 # --------------------------------------------------------------------------- 13
 write("13", """# 13 · Training runner: EdNet-KT1 and English Learning Events
 
-Supports thesis Section 4.3. Runs `knowledge_tracing/run_benchmark.sh` for one dataset: prepare → (optional validation-only search) → train DKT, SAKT, AKT, DKVMN, SAINT × seeds 42/43/44 → evaluate on the test fold → hardening (BKT, logistic regression, bootstrap CIs, paired differences). Everything is resumable: a finished (model, seed) with the same configuration is reused, never retrained.
+Supports thesis Section 4.3. Runs `experiments/kt_benchmark/run_benchmark.sh` for one dataset: prepare → (optional validation-only search) → train DKT, SAKT, AKT, DKVMN, SAINT × seeds 42/43/44 → evaluate on the test fold → hardening (BKT, logistic regression, bootstrap CIs, paired differences). Everything is resumable: a finished (model, seed) with the same configuration is reused, never retrained.
 
 **Local (recommended):** run from the repository with `.venv-kt` on the GPU.
 **Colab:** set `ON_COLAB_DRIVE = True`; it mounts `MyDrive/ednet_kt1`, unpacks `ednet_colab_bundle.zip`, links `data/` to Drive (outputs survive a disconnect) and installs pyKT. If a session runs out of GPU time, run all cells again: only the interrupted run restarts.""", [
@@ -405,7 +405,7 @@ else:
     log = BENCH / f"run_{DATASET}_{time.strftime('%Y%m%d_%H%M%S')}.log"
     t0 = time.time()
     with open(log, "w") as lf:
-        p = subprocess.Popen(["bash", "knowledge_tracing/run_benchmark.sh"], env=env,
+        p = subprocess.Popen(["bash", "experiments/kt_benchmark/run_benchmark.sh"], env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         for line in p.stdout:
             lf.write(line)

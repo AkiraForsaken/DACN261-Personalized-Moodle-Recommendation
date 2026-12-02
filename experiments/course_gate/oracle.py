@@ -36,8 +36,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config
-from .phase import deep_test_targets
+from knowledge_engine import config
+from knowledge_engine.phase import deep_test_targets
 
 REPORT_NAME = "oracle_report"
 DEFAULT_REPS = 2000

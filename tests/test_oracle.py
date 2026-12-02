@@ -1,4 +1,4 @@
-"""Oracle AUC: plan annotation (moodle_setup.plan) and the same-target report (knowledge_engine.oracle)."""
+"""Oracle AUC: plan annotation (moodle_setup.plan) and the same-target report (experiments.course_gate.oracle)."""
 
 import json
 
@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from knowledge_engine.oracle import oracle_report, plan_answers
+from experiments.course_gate.oracle import oracle_report, plan_answers
 from knowledge_engine.simulator import simulate_plan
 from moodle_setup.plan import PlanMismatch, annotate_plan, is_annotated
 

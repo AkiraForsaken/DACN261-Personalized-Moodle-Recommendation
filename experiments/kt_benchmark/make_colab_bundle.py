@@ -2,7 +2,7 @@
 """Pack the EdNet-KT1 benchmark for Google Colab into one zip.
 
 The zip holds exactly what the Chapter 4 notebooks
-(``knowledge_tracing/notebooks/1x_*.ipynb``: runner 13 and the CPU analysis notebooks) need, so Colab never
+(``experiments/kt_benchmark/notebooks/1x_*.ipynb``: runner 13 and the CPU analysis notebooks) need, so Colab never
 needs the 1.2 GB EdNet archive, git access or uncommitted files:
 
     code/   knowledge_tracing/*.py, datasets/, run_ednet_benchmark.sh,
@@ -19,9 +19,9 @@ from data/external/ednet/EdNet-KT1.zip (same seed and filters, so the cohorts
 stay nested: the first 5,000 learners of the 20,000 cohort are the 5,000 cohort).
 
 Usage (project root):
-    .venv-kt/bin/python knowledge_tracing/make_colab_bundle.py
-    .venv-kt/bin/python knowledge_tracing/make_colab_bundle.py --sizes 300 1000 2000 5000
-    .venv-kt/bin/python knowledge_tracing/make_colab_bundle.py --sizes 300 1000 2000 5000 10000 20000 50000
+    .venv-kt/bin/python experiments/kt_benchmark/make_colab_bundle.py
+    .venv-kt/bin/python experiments/kt_benchmark/make_colab_bundle.py --sizes 300 1000 2000 5000
+    .venv-kt/bin/python experiments/kt_benchmark/make_colab_bundle.py --sizes 300 1000 2000 5000 10000 20000 50000
 
 Output: data/colab/ednet_colab_bundle.zip (gitignored). Upload it to
 Google Drive as MyDrive/ednet_kt1/ednet_colab_bundle.zip.
@@ -38,7 +38,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EDNET_DIR = PROJECT_ROOT / "data" / "external" / "ednet"
 DEFAULT_SIZES = [300, 1000, 2000, 5000, 10000, 20000, 50000]
 DEFAULT_OUT = PROJECT_ROOT / "data" / "colab" / "ednet_colab_bundle.zip"
@@ -51,23 +51,23 @@ CODE_FILES = [
     "knowledge_tracing/train.py",
     "knowledge_tracing/evaluate.py",
     "knowledge_tracing/inference.py",
-    "knowledge_tracing/hardening.py",
-    "knowledge_tracing/learning_curve.py",
-    "knowledge_tracing/run_ednet_benchmark.sh",
-    "knowledge_tracing/run_benchmark.sh",
-    "knowledge_tracing/tune.py",
-    "knowledge_tracing/analysis.py",
-    "knowledge_tracing/eda.py",
-    "knowledge_tracing/kt_results.py",
-    "knowledge_tracing/report_utils.py",
-    "knowledge_tracing/notebooks/10_ednet_data_preparation.ipynb",
-    "knowledge_tracing/notebooks/11_ednet_eda.ipynb",
-    "knowledge_tracing/notebooks/12_english_data_preparation_and_eda.ipynb",
-    "knowledge_tracing/notebooks/13_kt_training_runner.ipynb",
-    "knowledge_tracing/notebooks/14_kt_results_ednet.ipynb",
-    "knowledge_tracing/notebooks/15_kt_results_english.ipynb",
-    "knowledge_tracing/datasets/__init__.py",
-    "knowledge_tracing/datasets/ednet_kt1.py",
+    "experiments/kt_benchmark/hardening.py",
+    "experiments/kt_benchmark/learning_curve.py",
+    "experiments/kt_benchmark/run_ednet_benchmark.sh",
+    "experiments/kt_benchmark/run_benchmark.sh",
+    "experiments/kt_benchmark/tune.py",
+    "experiments/kt_benchmark/analysis.py",
+    "experiments/kt_benchmark/eda.py",
+    "experiments/kt_benchmark/kt_results.py",
+    "experiments/kt_benchmark/report_utils.py",
+    "experiments/kt_benchmark/notebooks/10_ednet_data_preparation.ipynb",
+    "experiments/kt_benchmark/notebooks/11_ednet_eda.ipynb",
+    "experiments/kt_benchmark/notebooks/12_english_data_preparation_and_eda.ipynb",
+    "experiments/kt_benchmark/notebooks/13_kt_training_runner.ipynb",
+    "experiments/kt_benchmark/notebooks/14_kt_results_ednet.ipynb",
+    "experiments/kt_benchmark/notebooks/15_kt_results_english.ipynb",
+    "experiments/kt_benchmark/datasets/__init__.py",
+    "experiments/kt_benchmark/datasets/ednet_kt1.py",
     "knowledge_tracing/configs/model_configs.json",
     "knowledge_tracing/extra_model_configs.json",
     "knowledge_engine/__init__.py",
@@ -113,7 +113,7 @@ def ensure_cohorts(sizes: list[int]) -> None:
     # nested, so the existing files are rewritten byte-identically (checked below).
     before = {n: sha256(EDNET_DIR / f"kt1_events_{n}.csv") for n in sizes if n not in missing}
     print(f"Building EdNet cohorts {sorted(set(sizes))} (missing: {missing}) ...", flush=True)
-    subprocess.run([sys.executable, str(PROJECT_ROOT / "knowledge_tracing/datasets/ednet_kt1.py"),
+    subprocess.run([sys.executable, str(PROJECT_ROOT / "experiments/kt_benchmark/datasets/ednet_kt1.py"),
                     "--sizes", *map(str, sorted(set(sizes)))], cwd=PROJECT_ROOT, check=True)
     changed = [n for n, h in before.items() if sha256(EDNET_DIR / f"kt1_events_{n}.csv") != h]
     if changed:

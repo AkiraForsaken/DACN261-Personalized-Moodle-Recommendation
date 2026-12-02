@@ -428,6 +428,19 @@ def _recommendations(recommendation_dir):
     )[RECOMMENDATION_COLUMNS]
 
 
+def _refuse_offline_workspace(data_dir):
+    """A workspace built from a public dataset (experiments.ednet_kt3) never reaches Moodle."""
+    path = Path(data_dir) / COLLECTION_MANIFEST
+    if not path.is_file():
+        return
+    collection = json.loads(path.read_text(encoding="utf-8"))
+    if collection.get("offline_only"):
+        raise ValueError(
+            f"{data_dir} is an offline replay workspace ({collection.get('source')}); "
+            "its learners are not Moodle users and it is never published to Moodle."
+        )
+
+
 def build_bundle(
     profile_dir, recommendation_dir, data_dir, bundle_dir, kind=KIND_SNAPSHOT
 ):
@@ -439,6 +452,7 @@ def build_bundle(
     """
     if kind not in (KIND_SNAPSHOT, KIND_LEARNER_UPDATE):
         raise ValueError(f"Unknown bundle kind {kind!r}")
+    _refuse_offline_workspace(data_dir)
     profile_dir, recommendation_dir = Path(profile_dir), Path(recommendation_dir)
     bundle_dir = Path(bundle_dir)
     build = json.loads(
