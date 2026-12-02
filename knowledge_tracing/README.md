@@ -1,65 +1,65 @@
-# Knowledge tracing toolkit
+# Knowledge tracing library
 
-This package is the offline deep-KT toolkit (pyKT). It serves two separate
-purposes that must not be confused:
+The deep knowledge-tracing toolkit (pyKT 0.0.38) that the knowledge engine uses
+to train and run a course's deep model. The Chapter 4 benchmark uses the same
+steps on public data; its scripts, notebooks and results are in
+[`experiments/kt_benchmark/`](../experiments/kt_benchmark/README.md).
 
-| Dataset name | Purpose                                                                                                                                                                     | Feeds the Moodle learner model?                                                            |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `english_kt` | **Benchmark experiment.** Compares DKT / AKT / SAKT against baselines on the public English Learning Events dataset. Its results justify the choice of model in the thesis. | **No.** Its checkpoints, KC IDs and `learner_skill_state.csv` are experiment outputs only. |
-| `english_bench` | The same synthetic English log, prepared into `data/benchmarks/english_kt/kt` with exactly the curated split (checked by hash), so all five deep models (DKT, SAKT, AKT, DKVMN, SAINT) can be trained and compared without touching `configs/` or `artifacts/`. | **No.** |
-| `ednet_kt1`  | **External benchmark** on real TOEIC learners (EdNet-KT1, CC BY-NC 4.0). Built by `datasets/ednet_kt1.py` into nested cohorts (300 to 20,000; 50,000 built, not trained); run with `run_benchmark.sh`. Outputs live only in `data/benchmarks/ednet_kt1_<N>/kt` (via `KT_COURSE_DIR`), never in `configs/` or `artifacts/`. | **No.** |
-| `moodle_kt`  | **Course model.** The same pipeline trained on a Moodle course's own answers (or on simulated answers for that course).                                                     | Yes, but only through `knowledge_engine`, after its promotion gate.                        |
+A KT model depends on the items and KCs it was trained on, so a model trained
+on one dataset cannot score another: a benchmark checkpoint never scores a
+Moodle course, and nothing under `learner_model/` or `knowledge_engine/` reads
+benchmark files. `configs/` and `artifacts/` hold the curated benchmark
+configuration and checkpoint and are read-only.
 
-A KT model depends on the items and KCs it was trained on, so a benchmark
-checkpoint cannot score a Moodle course, and benchmark learners are not Moodle
-learners. Nothing under `learner_model/` or `knowledge_engine/` reads the
-benchmark files.
+| Dataset name | Use |
+| --- | --- |
+| `moodle_kt` | a Moodle course's own answers, trained and gated by `knowledge_engine` |
+| `english_kt`, `english_bench`, `ednet_kt1` | the Chapter 4 benchmark (synthetic English log; EdNet-KT1 cohorts) |
 
-## The steps, shared by both uses
+## The steps
 
 | Step | Module | Does |
 | --- | --- | --- |
 | prepare | `prepare_data.py` | answer log → question and concept maps, per-learner sequences, learner-level train / validation / test folds |
 | pyKT format | `init_pykt_dataset.py` | writes the files pyKT's dataset loader reads, keeping the folds exactly |
-| train | `train.py` | trains over several seeds: DKT, AKT and SAKT for the curated benchmark (plus DKVMN and SAINT for EdNet and `english_bench`, configured in `extra_model_configs.json`), AKT only for a course |
-| search | `tune.py` | the 8-trial validation-only search of the English benchmark, as a module; reported, not used to change the main runs |
-| evaluate | `evaluate.py` | scores the trained models on the held-out test fold only |
+| train | `train.py` | trains one or more models over several seeds (AKT only for a course; `--skip-existing` reuses a finished run with the same configuration) |
+| evaluate | `evaluate.py` | scores the trained models on the held-out test fold only (`--valid-dumps` also scores the validation fold, for calibration) |
 | select / infer | `inference.py`, `export_states.py` | loads the selected checkpoint and exports learner-by-KC estimates |
 
 Folds are assigned per learner, so no learner's answers are split between
-training and testing. For a course, `knowledge_engine train` runs these steps and
-adds the promotion gate.
+training and testing. Model selection uses the validation learners only.
 
-## The Chapter 4 notebooks (`notebooks/`)
+## Course model (driven by knowledge_engine)
 
-| Notebook | Runs on | Thesis |
-| --- | --- | --- |
-| `10_ednet_data_preparation` | CPU | 4.2: source, field mapping, sampling funnel, nested cohorts, split |
-| `11_ednet_eda` | CPU | 4.2: descriptive statistics, distributions, TOEIC parts, position effect, correlations, unseen items |
-| `12_english_data_preparation_and_eda` | CPU | 4.2: the same for the synthetic English log, plus the identical-split check |
-| `13_kt_training_runner` | GPU | 4.3: `run_benchmark.sh` for either dataset, resumable, with a guard that finished runs are unchanged |
-| `14_kt_results_ednet` | CPU | 4.4, 4.5, 4.7: model tables, baselines, paired differences, learning curve, calibration, AUC by position / part / unseen item, cost |
-| `15_kt_results_english` | CPU | 4.3, 4.4: search table, five models, reproduction of the curated run |
-
-They are generated by `notebooks/build_notebooks.py` and use `eda.py`, `analysis.py`,
-`kt_results.py` and `report_utils.py`. Every figure and LaTeX table goes to
-`data/benchmarks/report/` and, locally, into the thesis (`figures/kt/`, `tables/kt/`).
-Run locally with `.venv-kt` plus `requirements-analysis.txt`, or on Colab (each
-notebook's first cell explains the upload). Notebooks 01–05 are archived in
-`notebooks/archive/`.
-
-## External benchmark: EdNet-KT1 on Google Colab
+Do not run these scripts by hand for a course. `knowledge_engine` drives them,
+checks that enough answers exist, and decides whether the trained model may
+replace BKT:
 
 ```bash
-.venv-kt/bin/python knowledge_tracing/make_colab_bundle.py   # code + cohort CSVs -> data/colab/ednet_colab_bundle.zip
+python -m knowledge_engine status   --course <id>   # readiness and the active estimator
+.venv-kt/bin/python -m knowledge_engine train --course <id>   # prepare -> train -> evaluate -> gate
+python -m knowledge_engine estimate --course <id>   # learner-by-KC states for the learner model
 ```
 
-1. Upload the zip to Drive as `MyDrive/ednet_kt1/ednet_colab_bundle.zip`.
-2. Open `notebooks/13_kt_training_runner.ipynb` in Colab with a T4 GPU and run all cells (or run it locally).
+Inputs come from the Moodle collector: `question_answer_events.csv`,
+`learner_roster.csv`, and the question-to-KC mapping
+`moodle_question_kc_map.csv`, which the collector derives from the course's
+question categories. `correct` is 1 only for full credit; the raw Moodle
+fraction is preserved. Unmapped graded responses are counted in
+`question_answer_mapping_report.csv` and excluded.
 
-The notebook runs `run_benchmark.sh` with its outputs on Drive. Cohorts run smallest first. The run can resume: a prepared cohort, a finished (model, seed) run with the same configuration, or an up-to-date evaluation is reused. Results stay on Drive in `MyDrive/ednet_kt1/data/benchmarks/`; notebooks 14–15 read them there on Colab, or locally after you download that folder into `data/benchmarks/`. (Run 1 was exported as `data/colab/ednet_kt1_results/`, which notebooks 10–11 and 14 fall back to.) To add models to a finished run, set `TRAIN_MODELS` to the new ones only (e.g. `dkvmn saint`); the earlier models are re-scored, not retrained, and a guard cell checks that their files are unchanged. Locally, the same script runs on the GPU directly: `DATASET=ednet_kt1 knowledge_tracing/run_benchmark.sh` or `DATASET=english_bench TUNE_MODELS="dkvmn saint" knowledge_tracing/run_benchmark.sh`; see its header.
+The course maps, processed sequences, checkpoints and selection metadata use
+separate paths, inside the course's workspace (`courses/<site>/<course_id>/kt/`:
+`data_config.json`, `processed/`, `pykt/`, `artifacts/`,
+`artifacts/selected_model.json`), named by `$KT_COURSE_DIR`, which
+`knowledge_engine` sets; benchmark artifacts are not
+overwritten. `configs/selected_model.json` is the hand-curated benchmark
+selection only: `train.py` never writes it, and the course model's selection is
+a generated file that is rewritten on every retrain. Training needs at least three learners with answers for distinct
+train, validation and test folds, and far more for trustworthy metrics; the
+readiness thresholds live in `knowledge_engine/config.py`.
 
-## Benchmark: knowledge-state extraction
+## Knowledge-state extraction
 
 The extractor loads the selected AKT checkpoint and produces one record per
 learner and Knowledge Component. It preserves observed accuracy separately
@@ -112,39 +112,3 @@ validation or test metrics: pyKT scores held-out events even when that
 question's embedding had no training evidence. Neither field is a mastery
 probability, and comparisons with historical accuracy in the report are
 descriptive rather than calibration or error estimates.
-
-## Benchmark: selected checkpoint
-
-AKT seed 43 is selected by validation AUC across the saved architecture/seed
-runs. It reached validation AUC `0.86697` at epoch 25. Its held-out test metrics
-are recorded for generalization reporting only and were not used for selection.
-
-## Course model (driven by knowledge_engine)
-
-Do not run these scripts by hand for a course. `knowledge_engine` drives them,
-checks that enough answers exist, and decides whether the trained model may
-replace the Phase 1 estimator:
-
-```bash
-python -m knowledge_engine status   --course <id>   # readiness and the active estimator
-.venv-kt/bin/python -m knowledge_engine train --course <id>   # prepare -> train -> evaluate -> gate
-python -m knowledge_engine estimate --course <id>   # learner-by-KC states for the learner model
-```
-
-Inputs come from the Moodle collector: `question_answer_events.csv`,
-`learner_roster.csv`, and the question-to-KC mapping
-`moodle_question_kc_map.csv`, which the collector derives from the course's
-question categories. `correct` is 1 only for full credit; the raw Moodle
-fraction is preserved. Unmapped graded responses are counted in
-`question_answer_mapping_report.csv` and excluded.
-
-The course maps, processed sequences, checkpoints and selection metadata use
-separate paths, inside the course's workspace (`courses/<site>/<course_id>/kt/`:
-`data_config.json`, `processed/`, `pykt/`, `artifacts/`,
-`artifacts/selected_model.json`), named by `$KT_COURSE_DIR`, which
-`knowledge_engine` sets; benchmark artifacts are not
-overwritten. `configs/selected_model.json` is the hand-curated benchmark
-selection only: `train.py` never writes it, and the course model's selection is
-a generated file that is rewritten on every retrain. Training needs at least three learners with answers for distinct
-train, validation and test folds, and far more for trustworthy metrics; the
-readiness thresholds live in `knowledge_engine/config.py`.
