@@ -45,7 +45,7 @@ appears in any collector export before the cutoff, or has a knowledge state.
 - `observed_accuracy`, `attempt_count`: direct evidence from the learner's answers.
 - `predicted_correctness`: estimated probability of answering the next question
   on the KC correctly. It is not a mastery probability.
-- `p_mastery`: BKT's probability that the KC is known (Phase 1 only).
+- `p_mastery`: BKT's probability that the KC is known (BKT only).
 - `state_status`: `estimated`, or `cold_start` when the learner has no answer on
   the KC. A cold-start value is a prior, not evidence and not zero knowledge.
 - `estimator_phase`, `model_name`: 1 / BKT with fixed priors, or 3 / the deep

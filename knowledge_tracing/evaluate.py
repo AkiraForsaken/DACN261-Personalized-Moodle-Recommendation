@@ -148,7 +148,8 @@ def baseline_scores(data_cfg: dict) -> tuple[list[dict], int, int]:
 
 
 def evaluate_run(
-    model_name: str, seed_dir: Path, data_cfg: dict, loader, device, eval_dir=EVAL_DIR
+    model_name: str, seed_dir: Path, data_cfg: dict, loader, device, eval_dir=EVAL_DIR,
+    valid_loader=None,
 ) -> dict:
     import torch
     from pykt.models import evaluate, init_model
@@ -164,6 +165,12 @@ def evaluate_run(
     pred_dir.mkdir(parents=True, exist_ok=True)
     pred_path = pred_dir / f"{model_name}_{seed_dir.name}_test_predictions.txt"
     pykt_auc, pykt_acc = evaluate(model, loader, model_name, str(pred_path))
+
+    if valid_loader is not None:
+        # Validation-learner predictions, for probability calibration (the
+        # knowledge engine fits a temperature on them; the test set is never used).
+        evaluate(model, valid_loader, model_name,
+                 str(pred_dir / f"{model_name}_{seed_dir.name}_valid_predictions.txt"))
 
     y, p = parse_predictions(pred_path)
     m = metrics_for(y, p)
@@ -214,6 +221,8 @@ def main() -> None:
     ap.add_argument("--dataset-name", default=DATASET_NAME)
     ap.add_argument("--from-dumps", nargs="*", default=[],
                     help="models scored from their saved prediction dumps (no checkpoints)")
+    ap.add_argument("--valid-dumps", action="store_true",
+                    help="also dump each run's predictions on the validation learners")
     args = ap.parse_args()
 
     import torch
@@ -227,6 +236,11 @@ def main() -> None:
     base_rows, n_targets_csv, n_test_learners = baseline_scores(data_cfg)
     test_loader = DataLoader(
         make_dataset("test", data_cfg), batch_size=64, shuffle=False
+    )
+    valid_loader = (
+        DataLoader(make_dataset("valid", data_cfg), batch_size=64, shuffle=False)
+        if args.valid_dumps
+        else None
     )
 
     per_run = []
@@ -245,7 +259,8 @@ def main() -> None:
             if from_dump:
                 r = score_saved_dump(model_name, d, eval_dir)
             else:
-                r = evaluate_run(model_name, d, data_cfg, test_loader, device, eval_dir)
+                r = evaluate_run(model_name, d, data_cfg, test_loader, device, eval_dir,
+                                 valid_loader=valid_loader)
             if r["n_targets"] != n_targets_csv:
                 raise RuntimeError(
                     f"{model_name}/{d.name}: {r['n_targets']} targets, expected {n_targets_csv}"

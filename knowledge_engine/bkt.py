@@ -1,4 +1,4 @@
-"""Phase 1 estimator: item-level Bayesian Knowledge Tracing per KC.
+"""Bayesian Knowledge Tracing per KC: the cold-start and fitted estimator.
 
 WHAT THE OBSERVATION IS
     One graded answer to one question of a KC, in the learner's own answer
@@ -45,6 +45,7 @@ from .schemas import (
 
 MODEL_NAME = "bkt_item_level"
 MODEL_VERSION = "1.0.0-fixed-params"
+FITTED_MODEL_VERSION = "1.1.0-fitted-per-kc"
 AGGREGATION_METHOD = "bkt_next_answer_probability"
 ESTIMATOR_PHASE = 1
 
@@ -245,8 +246,12 @@ def estimate_states(
     as_of=None,
     mapping_version=None,
     source_population=config.MOODLE_POPULATION,
+    params_by_kc=None,
 ):
     """One contract row for every learner x catalog KC.
+
+    ``params_by_kc`` ({kc_id: BKTParams}) replaces ``params`` for the KCs it
+    names (fitted BKT, see phase.run_gate); other KCs keep ``params``.
 
     ``events`` must already be cut off and ordered per learner (see
     ``data.load_answer_events``). Learners that appear only in ``events`` are
@@ -269,22 +274,26 @@ def estimate_states(
         ["learner_id", "kc_id"], sort=False
     ):
         outcomes = group["correct"].to_numpy()
+        kc_params = (params_by_kc or {}).get(str(kc_id), params)
         evidence[(str(learner_id), str(kc_id))] = (
             len(outcomes),
             float(outcomes.mean()),
-            final_mastery(outcomes, params),
+            final_mastery(outcomes, kc_params),
             pd.Timestamp(
                 int(group["timestamp"].iloc[-1]), unit="s", tz="UTC"
             ).isoformat(),
         )
 
-    prior_prediction = predicted_correct(params.p_init, params)
+    def kc_params(kc_id):
+        return (params_by_kc or {}).get(kc_id, params)
+
     rows = []
     for learner_id in learners:
         for kc_id, dimension in catalog.itertuples(index=False):
             seen = evidence.get((learner_id, kc_id))
+            p_kc = kc_params(kc_id)
             if seen is None:
-                attempts, accuracy, mastery, last_at = 0, None, params.p_init, None
+                attempts, accuracy, mastery, last_at = 0, None, p_kc.p_init, None
             else:
                 attempts, accuracy, mastery, last_at = seen
             rows.append(
@@ -295,14 +304,7 @@ def estimate_states(
                     "attempt_count": attempts,
                     "evidence_count": attempts,
                     "observed_accuracy": accuracy,
-                    "predicted_correctness": round(
-                        (
-                            prior_prediction
-                            if seen is None
-                            else predicted_correct(mastery, params)
-                        ),
-                        6,
-                    ),
+                    "predicted_correctness": round(predicted_correct(mastery, p_kc), 6),
                     "p_mastery": round(mastery, 6),
                     "last_attempt_at": last_at,
                     "state_status": (
@@ -334,7 +336,7 @@ def estimate_states(
         labels=config.EVIDENCE_TIER_LABELS,
     ).astype(str)
     states["model_name"] = MODEL_NAME
-    states["model_version"] = MODEL_VERSION
+    states["model_version"] = FITTED_MODEL_VERSION if params_by_kc else MODEL_VERSION
     states["estimator_phase"] = ESTIMATOR_PHASE
     states["checkpoint_id"] = None
     states["checkpoint_sha256"] = None
@@ -345,3 +347,12 @@ def estimate_states(
     states["mapping_version"] = mapping_version
     states["source_population"] = source_population
     return validate_states(states[KNOWLEDGE_STATE_COLUMNS])
+
+
+def load_fitted_params(path):
+    """{kc_id: BKTParams} from phase.run_gate's bkt_fitted.json."""
+    import json
+    from pathlib import Path
+
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {kc: BKTParams(**values) for kc, values in data["params_by_kc"].items()}

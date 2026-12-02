@@ -1,4 +1,4 @@
-"""Phase 3 estimator: the deep KT model trained on this course's answers.
+"""The promoted estimator: the deep KT model trained on this course's answers.
 
 A thin adapter. All model code lives in ``knowledge_tracing``; this module only
 runs its export for the Moodle-format dataset and renames the result to the

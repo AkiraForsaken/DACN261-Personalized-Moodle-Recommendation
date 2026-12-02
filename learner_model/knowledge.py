@@ -1,7 +1,7 @@
 """Load and summarize learner-by-KC knowledge states (the knowledge-engine contract).
 
-The learner model does not know which estimator produced the rows: Phase 1
-BKT and the Phase 3 deep model write the same columns.
+The learner model does not know which estimator produced the rows: BKT and
+the promoted deep model write the same columns.
 """
 
 from pathlib import Path

@@ -17,7 +17,7 @@ Rules, first match wins:
    accuracy below `LOW_OBSERVED_ACCURACY` -> `evidence_based_concern`.
 2. Same attempts, accuracy not low -> `no_current_concern` (direct evidence
    overrides a low prediction).
-3. No attempts and a Phase 1 estimate -> `insufficient_evidence`. The value is
+3. No attempts and a default-BKT (cold-start) estimate -> `insufficient_evidence`. The value is
    the fixed prior shared by every new learner, so it is never a concern.
 4. Fewer than 3 attempts and predicted correctness below
    `LOW_PREDICTED_CORRECTNESS` -> `prediction_based_concern` (a model signal,
