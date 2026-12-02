@@ -50,9 +50,8 @@ recommendations/
 Moodle: local_microlearning (storage, profile pages, refresh requests) + block_microlearning (learners)
 ```
 
-The first three stages are **Phase 1** of the project (learning analytics and
-the learner model); the recommender and its delivery are **Phase 2**
-(personalised recommendation). Each stage reads only the files of the stages
+The first three stages build the learner model from the course's learning
+analytics; the last two recommend and deliver. Each stage reads only the files of the stages
 before it, so any stage can be rerun, replaced or evaluated on its own, and a
 past state of the course can be replayed by cutting the data at a time
 (`--as-of`).
@@ -97,25 +96,22 @@ Details: [learner_model/docs/mapping_documentation.md](learner_model/docs/mappin
    Every enrolled learner has a profile from the first day; an unanswered KC
    holds a prior, never a score.
 2. **Training.** Once enough learners have answered enough questions
-   (`knowledge-engine.py status`), a deep knowledge-tracing model (AKT) is
-   trained on the course's own answers. Training is a deliberate step, never
-   automatic.
-3. **Personalised.** The deep model takes over only if it beats BKT on
-   held-out learners of the same course (the **promotion gate**). Otherwise
-   BKT stays in charge.
+   (`knowledge-engine.py status`), BKT is fitted per KC on the course's own
+   learners and a deep knowledge-tracing model (AKT) is trained. Training is a
+   deliberate step, never automatic. Fitted BKT takes over from the fixed
+   parameters when it predicts held-out learners at least as well.
+3. **Personalised.** The deep model takes over only if it beats both fitted
+   BKT and a logistic baseline on held-out learners of the same course, each
+   with a 95 % bootstrap interval above zero (the **promotion gate**); its
+   probabilities are then rescaled (temperature scaling).
 
-A trained model scores only the learner population and the question mapping
-it was trained on; everyone else gets BKT.
-
-Planned: today BKT uses the same fixed parameters for every KC. Once the
-course has enough answers, BKT will be fitted per KC on the course's own
-learners, and a deep model will be promoted only if it beats both fitted BKT
-and a logistic baseline with a paired-bootstrap interval above zero. A
+A trained model, and fitted parameters, score only the learner population and
+the question mapping they were trained on; everyone else gets default BKT. A
 placement before the first activity is future work.
 [knowledge_engine/README.md](knowledge_engine/README.md)
 
 The choice of AKT is justified separately, by a benchmark of five deep models
-on public datasets ([knowledge_tracing/README.md](knowledge_tracing/README.md)).
+on public datasets ([experiments/kt_benchmark/EDNET_KT1_BENCHMARK.md](experiments/kt_benchmark/EDNET_KT1_BENCHMARK.md)).
 The benchmark never feeds a course: a model is tied to the questions and
 skills it was trained on.
 
@@ -143,7 +139,9 @@ The recommender turns a profile into a **queue** of every open activity,
 remediation first. Rules decide *what* is worth recommending: revise the
 lesson of a failed check, retry it, revisit an earlier prerequisite after
 failing again, review or practise a weak KC, prepare for the next check,
-challenge a strong KC, continue the course. A fixed slot layout decides *how
+challenge a strong KC, continue the course; and, from the behaviour logs, a
+short refresher after a break of a week or more, and moving on early when
+rereading a lesson did not raise a failed check's score. A fixed slot layout decides *how
 many of each* reach the visible top five, so a learner is never stuck in
 remediation. Precomputed **failure branches** ("if this quiz is failed")
 let Moodle react to a failed quiz without waiting for the engine.
@@ -163,21 +161,24 @@ checksums; a nightly task rebuilds the whole course. If the engine is down,
 the block keeps working from the stored queue.
 [moodle_sync/README.md](moodle_sync/README.md), [api/README.md](api/README.md)
 
-## 7. Evaluation approach
+## 7. Evaluation
 
-| Question | How it is answered | Where |
+Each experiment is an executed notebook whose saved outputs show every result
+([experiments/README.md](experiments/README.md)).
+
+| Question | How it is answered | Notebook |
 | --- | --- | --- |
-| Which knowledge-tracing model to use? | Five deep models against BKT and logistic baselines on public datasets (EdNet-KT1 and a synthetic English log) | `knowledge_tracing/`, notebooks 10–15 |
-| Does the deep model help in this course? | The promotion gate on held-out learners of the course; for simulated learners also the oracle AUC (the best any model could reach on that generator) | `knowledge-engine.py train`, `oracle` |
-| Do the rules beat simpler recommenders? | Offline replay at past cutoffs against five comparison policies (course order, popularity, random, content-based, item-based collaborative filtering), with Hit@N, MRR, Precision/Recall/NDCG@N, targeting of weak KCs and stability | `recommend.py evaluate` |
-| Does the whole chain work inside Moodle? | A scripted test course with simulated learners whose answers are stored by Moodle itself, then the full pipeline, import and refresh | `moodle_setup/` |
+| Do the recommendations reach real learners' weak skills, were those skills really weak, and how do the rules compare with five simpler recommenders? | Offline replay on 1,000 real learners of EdNet-KT3, converted into the files of a course export, against course order, popularity, random, content-based and item-based collaborative filtering; 95 % intervals over learners | [experiments/ednet_kt3](experiments/ednet_kt3/ednet_kt3_evaluation.ipynb) |
+| Which knowledge model should a course use? | The promotion gate on the same real learners and on the reference course | same, and [experiments/reference_course](experiments/reference_course/reference_course_evaluation.ipynb) |
+| Does the whole system work inside Moodle, with every rule? | A reference Moodle course with simulated learners whose attempts are stored by Moodle itself: full pipeline, gate, replay, import and refresh | [experiments/reference_course](experiments/reference_course/reference_course_evaluation.ipynb), `moodle_setup/` |
+| Which knowledge-tracing model to build on, and how many learners does it need? | Five deep models against BKT and logistic baselines on EdNet-KT1 cohorts of 300 to 20,000 learners and a synthetic English log, with fairness checks | [experiments/kt_benchmark/notebooks](experiments/kt_benchmark/notebooks/) |
 
 **Limits of the evidence.** Nobody has yet followed these recommendations, so
-the replay measures agreement with what learners did next and whether weak
-KCs were really weak, not learning gain or completion. Results on simulated
-learners show that the system works end to end; they describe the simulator,
-not real learners. Thresholds, slot sizes and the prerequisite relation are
-design choices, not calibrated values.
+the replay measures whether weak skills are reached and were really weak, and
+agreement with what learners did next, not learning gain or completion. The
+real learners used another app with its own recommender; the reference
+course's learners are simulated. Thresholds, slot sizes and the prerequisite
+relation are design choices, not calibrated values.
 
 ## Repository
 
@@ -186,14 +187,15 @@ design choices, not calibrated values.
 | Package              | Role                                                                  | Docs                                  |
 | -------------------- | --------------------------------------------------------------------- | ------------------------------------- |
 | `collector/`         | Moodle database → CSV snapshot, including the KC catalog and mappings | [README](collector/README.md)         |
-| `knowledge_engine/`  | Learner × KC knowledge states, phases and promotion gate, simulator   | [README](knowledge_engine/README.md)  |
+| `knowledge_engine/`  | Learner × KC knowledge states, estimator stages and promotion gate, simulator | [README](knowledge_engine/README.md)  |
 | `learner_model/`     | Learner profiles, knowledge levels and their components               | [README](learner_model/README.md)     |
-| `recommender/`       | Explainable recommendation queues and their offline replay            | [README](recommender/README.md)       |
+| `recommender/`       | Explainable recommendation queues (and the policies the replay compares) | [README](recommender/README.md)       |
 | `moodle_sync/`       | Bundle, import, per-learner refresh; the two Moodle plugins           | [README](moodle_sync/README.md)       |
 | `api/`               | Engine service Moodle calls for refreshes, full runs and bundles      | [README](api/README.md)               |
 | `course_workspace/`  | One folder per course                                                 | module docstring                      |
-| `knowledge_tracing/` | Deep-KT toolkit: model benchmark and course-model training            | [README](knowledge_tracing/README.md) |
-| `moodle_setup/`      | Evaluation test bed: scripted course and simulated learners           | [README](moodle_setup/README.md)      |
+| `knowledge_tracing/` | Deep-KT library: data preparation, training, inference for a course's model | [README](knowledge_tracing/README.md) |
+| `experiments/`       | Offline evaluation: notebooks, results and the code behind them        | [README](experiments/README.md) |
+| `moodle_setup/`      | The reference course: scripted build and simulated learners           | [README](moodle_setup/README.md)      |
 
 The Moodle plugins live in the `moodle` submodule (a Moodle 5.2 fork) under
 `public/local/microlearning` and `public/blocks/microlearning`; the local
