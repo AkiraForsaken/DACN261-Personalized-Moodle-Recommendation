@@ -31,7 +31,7 @@ cohorts are nested (300 c 1000 c 2000 c 5000). Each history keeps its first
 
 The 1.2 GB zip is read in place; it is never extracted.
 
-    .venv/bin/python knowledge_tracing/datasets/ednet_kt1.py \
+    .venv/bin/python experiments/kt_benchmark/datasets/ednet_kt1.py \
         --kt1-zip data/external/ednet/EdNet-KT1.zip \
         --questions data/external/ednet/questions.csv \
         --sizes 300 1000 2000 5000
@@ -50,7 +50,7 @@ from pathlib import Path
 
 import pandas as pd
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DIR = PROJECT_ROOT / "data" / "external" / "ednet"
 DEFAULT_SEED = 20240116
 DEFAULT_SIZES = (300, 1000, 2000, 5000)

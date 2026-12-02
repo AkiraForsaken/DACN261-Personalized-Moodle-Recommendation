@@ -8,7 +8,7 @@ import pytest
 
 from moodle_sync.bundle import build_bundle
 from recommender import schemas
-from recommender.evaluate import (
+from experiments.replay.evaluate import (
     agreement_metrics,
     choose_cutoffs,
     coverage_metrics,
@@ -313,3 +313,22 @@ def test_bundle_refuses_mismatched_or_non_moodle_inputs(tmp_path):
     profiles.to_csv(profile_dir / "learner_profile.csv", index=False)
     with pytest.raises(ValueError, match="not Moodle user ids"):
         build_bundle(profile_dir, tmp_path / "recs", data_dir, tmp_path / "bundle")
+
+
+def test_bundle_refuses_an_offline_replay_workspace(tmp_path):
+    profile_dir, data_dir = _write_snapshot(tmp_path)
+    _complete_build(profile_dir, data_dir)
+    generate(profile_dir, data_dir, tmp_path / "recs")
+    (data_dir / "collection_manifest.json").write_text(
+        json.dumps({"course_id": 10, "source": "ednet-kt3", "offline_only": True})
+    )
+    with pytest.raises(ValueError, match="offline replay workspace"):
+        build_bundle(profile_dir, tmp_path / "recs", data_dir, tmp_path / "bundle")
+
+
+def test_targeting_ignores_the_absence_refresher():
+    recs = _recs([("a", 1, 1, "K1", schemas.REFRESH_AFTER_ABSENCE)])
+    answers = pd.DataFrame({"learner_id": ["a", "a"], "kc_id": ["K1", "K1"],
+                            "time": [50, 150], "correct": [1, 0], "checkin": [False, False]})
+    result = targeting_metrics(recs, answers, 100)
+    assert result["targeted_answers"] == 0

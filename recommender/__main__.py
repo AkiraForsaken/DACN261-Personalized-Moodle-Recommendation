@@ -98,7 +98,7 @@ def main(argv=None):
             f"{summary['learners_with_personalised_item']}"
         )
     elif args.command == "evaluate":
-        from .evaluate import evaluate
+        from experiments.replay.evaluate import evaluate
 
         report = evaluate(
             data_dir=args.data_dir,

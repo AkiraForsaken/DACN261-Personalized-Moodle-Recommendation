@@ -12,9 +12,9 @@
 # x 3 seeds) -> evaluate on the test fold -> hardening (BKT, logistic regression,
 # bootstrap CIs, paired differences).
 #
-#   DATASET=english_bench TUNE_MODELS="dkvmn saint" knowledge_tracing/run_benchmark.sh
-#   DATASET=ednet_kt1 TRAIN_MODELS="dkvmn saint" EVAL_FROM_DUMPS="dkt sakt akt" knowledge_tracing/run_benchmark.sh
-#   SIZES="300" EPOCHS=2 SEEDS=42 BENCH_DIR=/tmp/smoke knowledge_tracing/run_benchmark.sh   # smoke
+#   DATASET=english_bench TUNE_MODELS="dkvmn saint" experiments/kt_benchmark/run_benchmark.sh
+#   DATASET=ednet_kt1 TRAIN_MODELS="dkvmn saint" EVAL_FROM_DUMPS="dkt sakt akt" experiments/kt_benchmark/run_benchmark.sh
+#   SIZES="300" EPOCHS=2 SEEDS=42 BENCH_DIR=/tmp/smoke experiments/kt_benchmark/run_benchmark.sh   # smoke
 #
 # Writes only under $BENCH_DIR; never touches knowledge_tracing/configs/ or
 # knowledge_tracing/artifacts/ (the curated english_kt run stays read-only).
@@ -24,7 +24,7 @@
 # (train.py --skip-existing), and evaluation is skipped when it is newer than
 # every finished run and covered the same models. RESUME=0 redoes everything.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 PY="${PY:-.venv-kt/bin/python}"
 DATASET="${DATASET:-ednet_kt1}"
@@ -65,7 +65,7 @@ run_workspace() {  # $1 = input CSV, $2 = workspace kt/ dir, $3 = label
 
   if [[ -n "$TUNE_MODELS" ]]; then
     # shellcheck disable=SC2086
-    "$PY" knowledge_tracing/tune.py --dataset-name "$DATASET" --models $TUNE_MODELS "${SKIP_ARG[@]}"
+    "$PY" experiments/kt_benchmark/tune.py --dataset-name "$DATASET" --models $TUNE_MODELS "${SKIP_ARG[@]}"
   fi
 
   # shellcheck disable=SC2086
@@ -81,7 +81,7 @@ run_workspace() {  # $1 = input CSV, $2 = workspace kt/ dir, $3 = label
     "$PY" knowledge_tracing/evaluate.py --dataset-name "$DATASET" --models $EVAL_MODELS \
         --from-dumps $EVAL_FROM_DUMPS
     # shellcheck disable=SC2086
-    "$PY" knowledge_tracing/hardening.py --dataset-name "$DATASET" --models $EVAL_MODELS
+    "$PY" experiments/kt_benchmark/hardening.py --dataset-name "$DATASET" --models $EVAL_MODELS
     echo "$EVAL_MODELS" > "$EVAL/evaluated_models.txt"
   fi
   echo "=== $(stamp) ${LABEL} done"
@@ -94,7 +94,7 @@ case "$DATASET" in
                     "$BENCH_DIR/ednet_kt1_${N}/kt" "EdNet-KT1 cohort ${N}"
     done
     unset KT_COURSE_DIR
-    "$PY" knowledge_tracing/learning_curve.py --bench-dir "$BENCH_DIR"
+    "$PY" experiments/kt_benchmark/learning_curve.py --bench-dir "$BENCH_DIR"
     ;;
   english_bench)
     # ENGLISH_WS: a second workspace for a sensitivity run, e.g. ENGLISH_WS=english_kt_searched

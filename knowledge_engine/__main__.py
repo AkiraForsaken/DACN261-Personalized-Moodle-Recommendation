@@ -70,7 +70,7 @@ def main(argv=None):
         "--population",
         choices=[config.SIMULATED_POPULATION, config.MOODLE_POPULATION],
         help="learner population to train on; real and simulated answers are never "
-        "pooled (default: the only one present, or 'simulated' in a mixed cohort)",
+        "mixed (default: the only one present, or 'simulated' in a mixed cohort)",
     )
 
     orc = commands.add_parser(
@@ -121,13 +121,15 @@ def main(argv=None):
             f"{len(states):,} learner-KC states written to "
             f"{args.output_dir / config.STATE_FILE_NAME}"
         )
+        from .phase import stage_name
+
         for population, entry in manifest["by_population"].items():
             print(
                 f"{population} ({entry['learners']} learners): {entry['estimator']} "
-                f"(phase {entry['estimator_phase']}) - {entry['estimator_reason']}"
+                f"({stage_name(entry['estimator_phase'])}) - {entry['estimator_reason']}"
             )
     elif args.command == "oracle":
-        from .oracle import find_annotated_plan, oracle_report, to_markdown, write_report
+        from experiments.course_gate.oracle import find_annotated_plan, oracle_report, to_markdown, write_report
 
         plan = args.plan or find_annotated_plan(args.data_dir)
         if plan is None:
@@ -156,8 +158,10 @@ def main(argv=None):
             population=args.population,
         )
         print(json.dumps(record, indent=2))
+        from .phase import stage_name
+
         print(
-            f"Phase {record['phase']} for {record['training_population']} learners: "
+            f"{stage_name(record['phase']).capitalize()} ({record['training_population']} learners): "
             f"{record['estimator']} - {record['reason']}"
         )
         oracle = record.get("oracle")
