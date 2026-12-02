@@ -10,10 +10,9 @@ instance, in one of two layouts (`build-course --layout`):
 
 `kc` is the microlearning layout, modelled on EdNet/Santa (diagnose, practise
 with feedback, check, review): every activity except the check-in and the
-review concerns one KC, so a failed check points at one KC. It is built as
-course 12 (rebuilt 2026-11-22; the earlier one-check-per-KC version was
-course 11, deleted by that rebuild). `dimension` is the original
-course (id 10), kept as the mixed-quiz baseline. Both use the same check
+review concerns one KC, so a failed check points at one KC. It is the
+reference course (id 12 on the local site). `dimension` is a mixed-quiz
+variant (course 10). Both use the same check
 questions, KC question categories and lessons; only `kc` uses the practice
 pool, the question tags and the quiz roles. It is built and fills it with simulated learners whose quiz
 attempts, page views and activity completion are stored in Moodle itself. The
@@ -102,7 +101,7 @@ course/lessons/unitN.md           one lesson per KC (format below)
 ```
 
 `difficulty` is 1 (easy), 2 or 3 (hard), and `cefr_level` is A1-B2. Both are
-authored labels drafted with AI assistance (2026-11-22), not calibrated on
+authored labels drafted with AI assistance, not calibrated on
 learner data; review them before relying on them. Layout `dimension`
 (course 10) ignores difficulty, CEFR level and the pool, so its build spec is
 unchanged (pinned by a digest in `tests/test_moodle_setup.py`).
@@ -204,12 +203,12 @@ export MOODLE_COURSE_ID=<id>       # BEFORE any --plan-out below: with it unset,
 # simulate-learners / annotate-plan work on ENG-MICRO-KC unless given
 # --shortname ENG-MICRO (course 10's plans).
 
-# 1. Phase 1 on an empty course: every enrolled learner gets a cold-start profile.
+# 1. An empty course: every enrolled learner gets a cold-start profile.
 python moodle-collector.py
 python -m knowledge_engine estimate
 python -m learner_model.builder
 
-# 2. Phase 1 with a few learners: not enough data for a deep model -> BKT.
+# 2. A few learners: not enough data to train -> default BKT.
 python -m moodle_setup simulate-learners --learners 20 --seed 7 \
     --plan-out courses/local/$MOODLE_COURSE_ID/data/plan_20.json   # a literal path: keep it in the workspace
 python moodle-collector.py
@@ -217,7 +216,7 @@ python -m knowledge_engine status                 # expect: not ready
 python -m knowledge_engine estimate
 python -m learner_model.builder
 
-# 3. Phases 2-3: the full cohort. Same seed: learners 1-20 are kept, 21-300 added.
+# 3. The full cohort: training and the gate. Same seed: learners 1-20 are kept, 21-300 added.
 python -m moodle_setup simulate-learners --learners 300 --seed 7 \
     --plan-out courses/local/$MOODLE_COURSE_ID/data/plan_300.json
 python moodle-collector.py
@@ -234,8 +233,7 @@ python moodle-collector.py                        # export without the simulated
 Injecting 20 learners takes under a minute; 300 learners (course 10: about
 2,300 attempts, 28,000 answers, 2,000 page views) take several minutes.
 
-**Data volume in layout `kc` (measured, course 12, 300 learners, seed 7,
-2026-11-22).** 4,296 attempts (1,890 check, 1,888 practice, 308 check-in, 197
+**Data volume in layout `kc` (measured, course 12, 300 learners, seed 7).** 4,296 attempts (1,890 check, 1,888 practice, 308 check-in, 197
 challenge, 13 review) and 15,748 answers; all 96 KCs have at least 20 answers,
 so `status` is ready. Review quizzes are rare because a simulated learner
 seldom finishes all 12 KCs of a unit. `--session-scale` (default 3.5; mean
@@ -368,8 +366,8 @@ row as `source_population` (`simulated` or `moodle_collector`).
 
 A real test student enrolled next to simulated learners therefore stays a real
 learner: it is not labelled `simulated`, and it is not scored by a deep model
-that was trained on simulated learners (it keeps the Phase 1 BKT estimate until
-real data passes the gate itself). Such a cohort is reported as `mixed` in the
+that was trained on simulated learners (it keeps default BKT until real data
+passes the gate itself). Such a cohort is reported as `mixed` in the
 manifests, with the number of learners of each kind.
 
 When any exported learner is simulated, the collector also writes
@@ -413,7 +411,8 @@ finds no simulated learners, it removes both manifests.
 4. **After 300 learners**: `status` says ready. `train` completes with three
    seeds and records the gate decision in
    the course workspace's `knowledge/active_model.json`. `estimate` and the builder
-   produce Phase 3 or Phase 2 profiles, depending on the gate.
+   produce profiles from the estimator the gate chose (fitted BKT or a
+   promoted deep model).
 5. **After `remove-simulated`**: the course and the real users are intact.
 
 ## Answering quizzes by hand
