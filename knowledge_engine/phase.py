@@ -1,10 +1,19 @@
 """Which estimator is in charge: readiness, training, and the promotion gate.
 
-    Phase 1  not enough answers for a deep model       -> BKT
-    Phase 2  enough answers; a deep model is trained,   -> BKT (still)
-             but has not (yet) beaten BKT
-    Phase 3  the deep model beat BKT on held-out        -> deep model
-             learners of this course
+Three estimator stages (stored as ``phase`` 1-3 in the decision record):
+
+    cold start  not enough answers                       -> default BKT
+    trained     enough answers: BKT is fitted per KC on  -> fitted BKT
+                the training learners and a deep model is   (default BKT if
+                trained, but the deep model has not beaten  fitting does not
+                both fitted BKT and the logistic baseline   help)
+    promoted    the deep model beat both on held-out     -> deep model
+                learners: the lower bound of each paired    (probabilities
+                learner-bootstrap 95 % interval of the AUC  temperature-scaled
+                difference is above zero                    on validation)
+
+All predictors are scored on exactly the deep model's held-out targets
+(``opponents.py``).
 
 The decision is recorded in the course workspace's
 ``knowledge/active_model.json``; the course's deep model lives in its ``kt/``
@@ -39,6 +48,13 @@ KT_DIR = config.PROJECT_ROOT / "knowledge_tracing"
 # Inside a course's kt/ folder: the prepared answer sequences and maps.
 PREPARED_SUBDIR = "processed"
 DEEP_MODEL = "akt"  # the only model the inference path supports
+
+# Names of the stages stored as ``phase`` 1-3 in the decision record.
+STAGE_NAMES = {1: "cold start", 2: "trained", 3: "promoted"}
+
+
+def stage_name(phase) -> str:
+    return STAGE_NAMES.get(phase, f"stage {phase}")
 
 
 def default_thresholds():
@@ -87,18 +103,35 @@ def readiness(events, kc_catalog, thresholds=None):
     return {"ready": not unmet, "counts": counts, "thresholds": limits, "unmet": unmet}
 
 
-def decide_promotion(bkt_auc, deep_auc, margin=config.GATE_MIN_AUC_MARGIN):
-    """The deep model must beat BKT by ``margin`` AUC on the same targets."""
-    if deep_auc is None or bkt_auc is None:
+GATE_RULE = (
+    "deep model promoted only if the lower bound of the paired learner-bootstrap "
+    "95 % interval of its AUC difference is above zero against fitted BKT and "
+    "against the logistic baseline"
+)
+
+
+def decide_promotion(differences, opponents=("bkt_fitted", "logistic")):
+    """Promote the deep model only if it beats every opponent beyond sampling noise.
+
+    ``differences``: {"deep - <opponent>": {"difference", "ci_95": [low, high]}}.
+    Returns (promoted, reason).
+    """
+    if not differences:
         return False, "gate metrics are unavailable"
-    if deep_auc >= bkt_auc + margin:
-        return True, (
-            f"deep model AUC {deep_auc:.4f} exceeds BKT AUC {bkt_auc:.4f} "
-            f"by at least {margin:.3f}"
-        )
+    failed, passed = [], []
+    for opponent in opponents:
+        entry = differences.get(f"deep - {opponent}")
+        if entry is None:
+            return False, f"no comparison with {opponent}"
+        low, high = entry["ci_95"]
+        text = f"{opponent}: {entry['difference']:+.4f} [{low:+.4f}, {high:+.4f}]"
+        (passed if low > 0 else failed).append(text)
+    if not failed:
+        return True, "deep model beats every opponent (AUC difference, 95 % CI): " + "; ".join(passed)
     return False, (
-        f"deep model AUC {deep_auc:.4f} does not exceed BKT AUC {bkt_auc:.4f} "
-        f"by {margin:.3f}; BKT stays in charge"
+        "deep model not promoted; interval not above zero against "
+        + "; ".join(failed)
+        + (f" (beaten: {'; '.join(passed)})" if passed else "")
     )
 
 
@@ -113,7 +146,7 @@ def course_kt_dir(active_model_file):
 
 
 def load_active_model(path):
-    """The current decision; a missing record (or ``path=None``) means Phase 1 with BKT."""
+    """The current decision; a missing record (or ``path=None``) means cold start (default BKT)."""
     if path is None or not Path(path).is_file():
         return {
             "phase": 1,
@@ -143,8 +176,9 @@ def events_by_population(data_dir, events):
 def training_population(populations, requested=None):
     """Which population ``train`` uses: one model is trained on one population.
 
-    Real and simulated answers are never pooled. With both present, the
-    simulated cohort is the default (it is what the pipeline demonstration
+    A model is trained on one learner group (real or simulated learners of
+    the course), never on both. With both present, the simulated group is the
+    default (it is what the pipeline demonstration
     trains on); real learners keep BKT until ``--population moodle_collector``
     passes the readiness check and the gate on their own answers.
     """
@@ -270,6 +304,124 @@ def _training_events_file(data_dir, events, total_events, prepared_dir):
     return target
 
 
+BKT_FITTED_NAME = "bkt_fitted"
+BKT_FITTED_FILE = "bkt_fitted.json"
+
+
+def _concept_kc_ids(data_config):
+    """pyKT concept index -> the course's kc_id (prepare_data's concept_map.csv)."""
+    import pandas as pd
+
+    mapping_dir = Path(data_config.get("mapping_dir") or Path(data_config["dpath"]).parent)
+    concepts = pd.read_csv(mapping_dir / "concept_map.csv", dtype={"kc_id": str})
+    return dict(zip(concepts["concepts"].astype(int), concepts["kc_id"]))
+
+
+def _item_kc(data_config):
+    import pandas as pd
+
+    mapping_dir = Path(data_config.get("mapping_dir") or Path(data_config["dpath"]).parent)
+    questions = pd.read_csv(mapping_dir / "question_map.csv").sort_values("questions")
+    return questions["concepts"].to_numpy()
+
+
+def run_gate(data_config, artifacts_dir, selection, kt_dir, reps=1000):
+    """Score default BKT, fitted BKT, the logistic baseline and the deep model
+    on the deep model's test targets; fit the temperature on validation.
+
+    Writes the fitted BKT parameters (keyed by kc_id) to
+    ``<kt_dir>/artifacts/bkt_fitted.json``. Returns the gate numbers.
+    """
+    import pandas as pd
+
+    from . import opponents
+
+    sys.path.insert(0, str(KT_DIR))
+    from evaluate import parse_predictions
+
+    dpath = Path(data_config["dpath"])
+    tv = pd.read_csv(dpath / data_config["train_valid_file"])
+    test = pd.read_csv(dpath / data_config["test_file"])
+    train_rows, valid_rows = tv[tv["fold"] == 0], tv[tv["fold"] == 1]
+
+    targets = deep_test_targets(data_config)
+    y = targets["response"].to_numpy()
+    learners = targets["learner_id"].to_numpy()
+
+    fitted = opponents.fit_bkt_on_train(train_rows)
+    p_fitted = opponents.bkt_predictions(test, fitted)
+    p_logistic, _ = opponents.crossfit_logistic(
+        train_rows, test, _item_kc(data_config), data_config["num_q"], data_config["num_c"]
+    )
+    seed_dir = f"seed{int(selection['seed'])}"
+    predictions_dir = Path(artifacts_dir) / "evaluation" / "predictions"
+    y_deep, p_deep = parse_predictions(predictions_dir / f"{DEEP_MODEL}_{seed_dir}_test_predictions.txt")
+    for name, values in (("fitted BKT", p_fitted), ("logistic", p_logistic), ("deep", p_deep)):
+        if len(values) != len(y):
+            raise RuntimeError(f"{name}: {len(values)} predictions for {len(y)} targets")
+    if not (y_deep == y).all():
+        raise RuntimeError("the deep model's test targets are not the gate's targets")
+
+    gate = opponents.paired_auc_intervals(
+        y,
+        learners,
+        {
+            "deep": p_deep,
+            "bkt_fitted": p_fitted,
+            "logistic": p_logistic,
+            "bkt_default": targets["bkt"].to_numpy(),
+        },
+        [("deep", "bkt_fitted"), ("deep", "logistic"), ("bkt_fitted", "bkt_default")],
+        reps=reps,
+    )
+
+    valid_file = predictions_dir / f"{DEEP_MODEL}_{seed_dir}_valid_predictions.txt"
+    if valid_file.is_file():
+        y_valid, p_valid = parse_predictions(valid_file)
+        temperature = opponents.fit_temperature(y_valid, p_valid)
+        calibration = {
+            "method": "temperature scaling on the validation learners",
+            "temperature": round(temperature, 4),
+            "validation_targets": int(len(y_valid)),
+        }
+        p_calibrated = opponents.apply_temperature(p_deep, temperature)
+    else:
+        calibration, p_calibrated = None, None
+    ece = {
+        "deep": round(opponents.expected_calibration_error(y, p_deep), 4),
+        "deep_calibrated": (
+            None if p_calibrated is None
+            else round(opponents.expected_calibration_error(y, p_calibrated), 4)
+        ),
+        "bkt_fitted": round(opponents.expected_calibration_error(y, p_fitted), 4),
+        "logistic": round(opponents.expected_calibration_error(y, p_logistic), 4),
+        "bkt_default": round(opponents.expected_calibration_error(y, targets["bkt"]), 4),
+    }
+
+    kc_ids = _concept_kc_ids(data_config)
+    params_file = Path(kt_dir) / "artifacts" / BKT_FITTED_FILE
+    params_file.parent.mkdir(parents=True, exist_ok=True)
+    fitted_by_kc = {
+        kc_ids[int(concept)]: {k: round(v, 4) for k, v in vars(p).items()}
+        for concept, p in fitted.items()
+        if int(concept) in kc_ids
+    }
+    defaults = {k: v for k, v in vars(DEFAULT_PARAMS).items()}
+    write_json(params_file, {
+        "method": "per-KC grid maximum likelihood on the training learners",
+        "kcs_fitted": sum(1 for p in fitted_by_kc.values() if p != defaults),
+        "kcs_kept_default": sum(1 for p in fitted_by_kc.values() if p == defaults),
+        "default": defaults,
+        "params_by_kc": fitted_by_kc,
+    })
+    return {
+        **gate,
+        "ece": ece,
+        "calibration": calibration,
+        "bkt_parameters_file": str(Path("artifacts") / BKT_FITTED_FILE),
+    }
+
+
 def _run(script, *args, kt_dir):
     """Run one knowledge_tracing script for the course whose model lives in ``kt_dir``."""
     command = [sys.executable, str(KT_DIR / script), *map(str, args)]
@@ -298,14 +450,14 @@ def train(
     force=False,
     population=None,
 ):
-    """Phase 2: train a deep model on the course's answers, then apply the gate.
+    """Train the course's models (fitted BKT, a deep model), then apply the gate.
 
     One model is trained on the answers of one learner population
     (``population``; see ``training_population`` for the default). The record
     names it, and ``estimate`` uses a promoted model for that population only.
 
     Returns the record written to ``active_model.json``. If the data is not
-    ready (and ``force`` is false), nothing is trained and Phase 1 is recorded.
+    ready (and ``force`` is false), nothing is trained and cold start is recorded.
     """
     data_dir = Path(data_dir)
     kt_dir = Path(kt_dir) if kt_dir is not None else course_kt_dir(active_model_file)
@@ -322,7 +474,7 @@ def train(
         "cohort": cohort_label(split),
         "mapping_version": current_mapping_version(data_dir, all_events),
         "readiness": ready,
-        "gate_min_auc_margin": config.GATE_MIN_AUC_MARGIN,
+        "gate_rule": GATE_RULE,
         "oracle_auc_all_answers": _simulator_ceiling_auc(data_dir),
     }
     if not ready["ready"] and not force:
@@ -376,6 +528,7 @@ def train(
         config.DEEP_DATASET_NAME,
         "--models",
         DEEP_MODEL,
+        "--valid-dumps",
         kt_dir=kt_dir,
     )
 
@@ -404,17 +557,45 @@ def train(
             f"BKT was scored on {bkt['n_targets']} targets but the deep model on "
             f"{evaluation['n_targets']}; the gate needs identical targets"
         )
-    promoted, reason = decide_promotion(bkt["auc"], deep["auc"])
+    with use_course_kt_dir(kt_dir):
+        gate = run_gate(
+            load_data_config(config.DEEP_DATASET_NAME),
+            dataset_artifacts_dir(config.DEEP_DATASET_NAME),
+            selection,
+            kt_dir,
+        )
+    promoted, reason = decide_promotion(gate["differences"])
+    fitted_wins = gate["auc"]["bkt_fitted"] >= gate["auc"]["bkt_default"]
+    if promoted:
+        estimator = DEEP_MODEL
+    else:
+        estimator = BKT_FITTED_NAME if fitted_wins else BKT_MODEL_NAME
+        reason += (
+            "; fitted BKT is in charge (its held-out AUC is at least default BKT's)"
+            if fitted_wins
+            else "; default BKT stays in charge (fitting did not raise its held-out AUC)"
+        )
     record.update(
         phase=3 if promoted else 2,
-        estimator=DEEP_MODEL if promoted else BKT_MODEL_NAME,
+        estimator=estimator,
         reason=reason,
         training_data_sha256=sha256_file(events_file),
+        bkt_parameters_file=(
+            gate["bkt_parameters_file"] if estimator == BKT_FITTED_NAME else None
+        ),
+        calibration=gate["calibration"],
         gate={
             "n_test_learners": evaluation["n_test_learners"],
             "n_targets": evaluation["n_targets"],
+            "rule": GATE_RULE,
+            # "bkt" stays default BKT (the engine dashboard reads it).
             "bkt": {k: bkt[k] for k in ("auc", "accuracy", "log_loss")},
             "deep": {k: deep[k] for k in ("auc", "accuracy", "log_loss")},
+            "auc": gate["auc"],
+            "auc_ci_95": gate["auc_ci_95"],
+            "differences": gate["differences"],
+            "bootstrap": gate["bootstrap"],
+            "ece": gate["ece"],
             "other_baselines": evaluation.get("baselines", []),
         },
         deep_model={

@@ -8,7 +8,7 @@
     strong        as many answers, accuracy at or above STRONG_OBSERVED_ACCURACY
 
 The level ignores model predictions on purpose. It means the same whether BKT
-or the deep model is in charge (Phase 1 or 3), and a teacher can check it
+or the deep model is in charge, and a teacher can check it
 against the learner's answers. It is a display category with uncalibrated
 thresholds, not a mastery estimate.
 """

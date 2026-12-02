@@ -14,10 +14,10 @@ A high prediction is never promoted to a "mastery" label: with limited direct
 evidence the row stays insufficient_evidence. Cold-start rows can therefore only
 be prediction_based_concern or insufficient_evidence, never evidence-based.
 
-Rule 3 does not apply to a Phase 1 cold-start row. There the "prediction" is
+Rule 3 does not apply to a cold-start row of default BKT. There the "prediction" is
 the fixed prior that every learner without answers shares, so flagging it
 would mark every unseen KC of every new learner as a concern. Such rows are
-insufficient_evidence. A cold-start prediction from a trained model (Phase 3)
+insufficient_evidence. A cold-start prediction from a trained model (fitted BKT or a promoted deep model)
 does vary by KC and may still raise a prediction_based_concern.
 """
 

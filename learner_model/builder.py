@@ -884,7 +884,7 @@ def _write_validation_report(path, outputs, manifest, kc_skill_map, checks):
         "## Reading these outputs",
         "",
         "- A `cold_start` KC row is a prior shared by every learner without answers on that KC.",
-        "- Phase 1 estimates use fixed, uncalibrated BKT parameters.",
+        "- Default (cold-start) BKT estimates use fixed, uncalibrated parameters.",
         "- Weak-area thresholds are configuration choices, not empirically calibrated cutoffs.",
         "- Weak-area rows cover every learner-KC state; filter on `concern_status` to list concerns.",
         "- KC cutoffs are inclusive; collector cutoffs are strictly before the cutoff.",

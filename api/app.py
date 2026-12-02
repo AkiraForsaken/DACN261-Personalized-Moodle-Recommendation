@@ -92,12 +92,17 @@ def _course_status(space):
         "reason": model.get("reason"),
         "mapping_version": model.get("mapping_version"),
         "deep_model": (model.get("deep_model") or {}).get("model_name"),
-        "gate_margin": model.get("gate_min_auc_margin"),
+        "gate_margin": model.get("gate_min_auc_margin"),  # older records: a fixed margin
+        "gate_rule": model.get("gate_rule"),
         "gate": {
             "deep_auc": (gate.get("deep") or {}).get("auc"),
             "bkt_auc": (gate.get("bkt") or {}).get("auc"),
             "n_targets": gate.get("n_targets"),
             "n_test_learners": gate.get("n_test_learners"),
+            # The gate's opponents and the paired intervals.
+            "bkt_fitted_auc": (gate.get("auc") or {}).get("bkt_fitted"),
+            "logistic_auc": (gate.get("auc") or {}).get("logistic"),
+            "differences": gate.get("differences"),
         } if gate else None,
     }
     report["last_full_run"] = json.loads(built.read_text())["generated_at"] if built.is_file() else None

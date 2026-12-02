@@ -27,7 +27,7 @@ MIXED_COHORT = "mixed"
 # The deep KT toolkit keeps every non-benchmark dataset under this name.
 DEEP_DATASET_NAME = "moodle_kt"
 
-# --- Phase 1: item-level BKT priors (fixed, uncalibrated) -------------------
+# --- cold start: item-level BKT parameters (fixed, uncalibrated) ------------
 # One observation is one graded answer to one question of the KC.
 BKT_P_INIT = 0.30  # prior probability the KC is already known
 BKT_P_LEARN = 0.10  # probability of learning between two answers on the KC
@@ -35,15 +35,16 @@ BKT_P_SLIP = 0.10  # P(wrong | known)
 BKT_P_GUESS = 0.25  # P(right | not known); about one in four options
 BKT_P_FORGET = 0.0  # classic BKT: no forgetting
 
-# --- Phase 2: when is there enough data to try a deep model? ----------------
+# --- training: when is there enough data to fit BKT and train a deep model? -
 MIN_LEARNERS_WITH_ANSWERS = 100
 MIN_ANSWER_EVENTS = 5_000
 MIN_ANSWERS_PER_KC = 20
 MIN_KC_COVERAGE = 0.80  # share of catalog KCs reaching MIN_ANSWERS_PER_KC
 
-# --- Phase 3: promotion gate -------------------------------------------------
-# The deep model replaces BKT only if its held-out AUC is higher by this much.
-GATE_MIN_AUC_MARGIN = 0.01
+# --- promotion gate ----------------------------------------------------------
+# The deep model must beat fitted BKT and the logistic baseline, each with a
+# paired-bootstrap interval above zero (phase.py).
+GATE_BOOTSTRAP_REPS = 1000
 
 # Evidence tiers, shared with the deep-model export: none / low / moderate / high.
 EVIDENCE_TIER_BINS = [-1, 0, 2, 5, float("inf")]

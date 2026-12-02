@@ -46,6 +46,25 @@ def choose_estimator(active_model, population, mapping_version):
     return "deep", active_model.get("reason", "promoted deep model")
 
 
+def fitted_bkt_params(active_model, population, mapping_version, kt_dir):
+    """Per-KC BKT parameters for this population, or None (default BKT).
+
+    Fitted parameters apply, like a promoted deep model, only to the population
+    and question mapping they were fitted on.
+    """
+    relative = active_model.get("bkt_parameters_file")
+    if (
+        not relative
+        or active_model.get("estimator") != "bkt_fitted"
+        or active_model.get("training_population") != population
+        or active_model.get("mapping_version") != mapping_version
+        or kt_dir is None
+    ):
+        return None
+    path = Path(kt_dir) / relative
+    return bkt.load_fitted_params(path) if path.is_file() else None
+
+
 def _decide(active_model, populations, mapping_version, force_estimator):
     """``{population: (estimator, reason)}`` for every population present."""
     if force_estimator is not None and force_estimator not in ESTIMATORS:
@@ -127,23 +146,49 @@ def estimate(
         # The export scores every learner in the directory; keep only those
         # whose population the model was promoted for.
         keep = deep_states["learner_id"].map(population).isin(deep_populations)
-        frames.append(deep_states.loc[keep])
+        deep_states = deep_states.loc[keep].copy()
+        temperature = (active.get("calibration") or {}).get("temperature")
+        if temperature:
+            # Temperature scaling fitted on the validation learners (phase.run_gate).
+            # Applied to the KC-level probability, which for an item-aware model is
+            # the mean over the KC's questions: an approximation of scaling each
+            # question's probability first.
+            from .opponents import apply_temperature
+
+            deep_states["predicted_correctness"] = apply_temperature(
+                deep_states["predicted_correctness"].astype(float), temperature
+            ).round(6)
+        frames.append(deep_states)
     bkt_learners = [
         learner_id
         for learner_id in learner_ids
         if population(learner_id) not in deep_populations
     ]
+    course_kt = (
+        kt_dir if kt_dir is not None
+        else (course_kt_dir(active_model_file) if active_model_file is not None else None)
+    )
+    fitted_used = {}
     if bkt_learners or not deep_populations:
-        frames.append(
-            bkt.estimate_states(
-                events[events["learner_id"].astype(str).isin(bkt_learners)],
-                load_kc_catalog(data_dir),
-                bkt_learners,
-                inference_timestamp,
-                as_of=as_of_iso,
-                mapping_version=mapping_version,
+        catalog = load_kc_catalog(data_dir)
+        for bkt_population in sorted({population(l) for l in bkt_learners} or {default_population}):
+            members = [l for l in bkt_learners if population(l) == bkt_population]
+            fitted = (
+                None if force_estimator == "bkt"
+                else fitted_bkt_params(active, bkt_population, mapping_version, course_kt)
             )
-        )
+            fitted_used[bkt_population] = fitted is not None
+            frames.append(
+                bkt.estimate_states(
+                    events[events["learner_id"].astype(str).isin(members)],
+                    catalog,
+                    members,
+                    inference_timestamp,
+                    as_of=as_of_iso,
+                    mapping_version=mapping_version,
+                    params_by_kc=fitted,
+                )
+            )
 
     frames = [frame for frame in frames if len(frame)] or frames[:1]
     if len(frames) == 1:
@@ -164,7 +209,9 @@ def estimate(
     for population, (chosen, reason) in decisions.items():
         rows = states[states["source_population"].eq(population)]
         by_population[population] = {
-            "estimator": chosen,
+            "estimator": (
+                "bkt_fitted" if chosen == "bkt" and fitted_used.get(population) else chosen
+            ),
             "estimator_reason": reason,
             "estimator_phase": (
                 int(rows["estimator_phase"].iloc[0]) if len(rows) else None
@@ -202,6 +249,7 @@ def estimate(
         "estimator_phase": phases[0] if len(phases) == 1 else None,
         "estimator_phases": phases,
         "forced_estimator": force_estimator,
+        "calibration": active.get("calibration") if deep_populations else None,
         "model_names": sorted(states["model_name"].dropna().unique().tolist()),
         "learners": int(states["learner_id"].nunique()),
         "kcs": int(states["kc_id"].nunique()),
@@ -216,9 +264,10 @@ def estimate(
                 "p_slip": bkt.DEFAULT_PARAMS.p_slip,
                 "p_guess": bkt.DEFAULT_PARAMS.p_guess,
                 "p_forget": bkt.DEFAULT_PARAMS.p_forget,
-                "note": "fixed, uncalibrated configuration values",
+                "note": "fixed, uncalibrated configuration values (defaults; "
+                "fitted per-KC values replace them where by_population says bkt_fitted)",
             }
-            if "bkt" in estimators
+            if any(name.startswith("bkt") for name in estimators)
             else None
         ),
         "semantics": {
