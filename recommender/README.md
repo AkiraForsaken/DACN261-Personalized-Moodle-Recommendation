@@ -168,13 +168,17 @@ in which open activity they choose:
 | `item_cf` | item-based collaborative filtering | open activities that learners of the same population did together with this learner's activities (nothing done: popularity) |
 | `rules` | knowledge-based, explainable | the recommender above |
 
-It writes `metrics.csv` (per cutoff), `summary.csv`, `report.md`.
+It writes `metrics.csv` (per cutoff), `summary.csv`, `learner_metrics.csv`
+(per learner, cutoff and policy), `policy_differences.csv` (`rules` minus each
+baseline with 95 % learner-bootstrap intervals) and `report.md`.
 
 | Metric | Shows | Caveat |
 | --- | --- | --- |
 | `hit_at_n`, `mrr`, `first_next_hit` | agreement with what learners did next | simulated learners revise after failing and move forward in order; rules built on the same habits agree by construction |
 | `precision_at_n`, `recall_at_n`, `ndcg_at_n` | the same agreement as standard top-N ranking metrics | same caveat |
 | later accuracy on flagged vs other KCs | whether flagged KCs really were weak | flagged KCs are selected for low past accuracy; part of the gap is KC difficulty |
+| `weak_kc_coverage_at_n` (also by basis) | share of a learner's weak KCs whose lesson or practice activity is in the top N (report §2.7); a course without practice quizzes uses the check quiz | the rules use the same screening: shows they act on it, not that it is right |
+| `policy_differences.csv` | `rules` minus each baseline on hit, reciprocal rank, NDCG and coverage per (cutoff, learner), learners resampled | covers learner sampling noise in this data only |
 | shares by basis | how much is personalised | most rows are course order while most learner x KC states are cold start |
 | `stability_jaccard` | overlap of a learner's list between cutoffs | |
 

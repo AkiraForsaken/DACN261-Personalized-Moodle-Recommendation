@@ -12,6 +12,10 @@ from recommender.evaluate import (
     agreement_metrics,
     choose_cutoffs,
     coverage_metrics,
+    coverage_sums,
+    kc_target_activities,
+    learner_coverage,
+    paired_differences,
     next_activities,
     stability,
     summarize,
@@ -100,7 +104,94 @@ def test_targeting_compares_flagged_kcs_with_the_learners_other_known_kcs():
     assert (result["targeted_answers"], result["targeted_correct"]) == (2, 1)  # K1 later
     assert (result["other_answers"], result["other_correct"]) == (2, 2)  # K2 later
     assert (result["predicted_answers"], result["predicted_correct"]) == (1, 0)  # K3
-    assert result["unseen_answers"] == 0
+    assert result["untaught_answers"] == 0
+    assert result["checkin_only_answers"] == 0  # no quiz roles: every answered KC is taught
+
+
+def test_targeting_leaves_check_in_only_kcs_out_of_the_comparison():
+    # K1 flagged; K2 taught (practice answer); K4 answered only in a check-in;
+    # K3 predicted; K5 never answered before the cutoff.
+    answers = pd.DataFrame(
+        {
+            "learner_id": ["a"] * 9,
+            "kc_id": ["K1", "K2", "K4", "K1", "K2", "K4", "K4", "K3", "K5"],
+            "time": [10, 20, 30, 200, 210, 220, 230, 240, 250],
+            "correct": [0, 1, 0, 0, 1, 0, 1, 0, 1],
+            "checkin": [False, False, True, False, False, False, False, False, False],
+        }
+    )
+    recs = _recs(
+        [
+            ("a", 1, 5, "K1", schemas.REVIEW_WEAK_KC),
+            ("a", 2, 6, "K3", schemas.PREPARE_PREDICTED_DIFFICULTY),
+        ]
+    )
+    result = targeting_metrics(recs, answers, cutoff=100)
+
+    assert (result["targeted_answers"], result["targeted_correct"]) == (1, 0)  # K1
+    assert (result["other_answers"], result["other_correct"]) == (1, 1)  # K2 only
+    assert (result["checkin_only_answers"], result["checkin_only_correct"]) == (2, 1)  # K4
+    assert (result["predicted_answers"], result["predicted_correct"]) == (1, 0)  # K3
+    # Not yet taught, other than the prediction: K4 (check-in only) and K5 (new).
+    assert (result["untaught_answers"], result["untaught_correct"]) == (3, 2)
+
+
+def _course(lessons, practice=None, checks=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        lesson_of_kc=lessons, practice_of_kc=practice or {}, quiz_of_kc=checks or {}
+    )
+
+
+def test_kc_targets_are_lesson_and_practice_with_check_fallback():
+    targets = kc_target_activities(
+        _course({"K1": 10, "K2": 20}, practice={"K1": 11}, checks={"K1": 12, "K2": 22})
+    )
+    assert targets == {"K1": {10, 11}, "K2": {20, 22}}
+
+
+def test_weak_kc_coverage_counts_lesson_or_practice_in_the_top_k():
+    targets = {"K1": {10, 11}, "K2": {20, 21}, "K3": {30, 31}}
+    weak = {
+        "a": {"K1": schemas.BASIS_EVIDENCE, "K2": schemas.BASIS_PREDICTION},
+        "b": {"K3": schemas.BASIS_EVIDENCE},
+    }
+    recs = _recs(
+        [
+            ("a", 1, 11, "K1", schemas.PRACTICE_WEAK_KC),
+            ("a", 2, 99, None, schemas.CONTINUE_COURSE),
+            ("a", 3, 20, "K2", schemas.CONTINUE_COURSE),
+            ("b", 1, 99, None, schemas.CONTINUE_COURSE),
+            ("b", 2, 30, "K3", schemas.REVIEW_WEAK_KC),
+            ("c", 1, 99, None, schemas.CONTINUE_COURSE),
+        ]
+    )
+    rows = learner_coverage(recs, weak, targets, k=2)
+    # "a": K1 covered at rank 1, K2's lesson only at rank 3 (outside k=2).
+    assert rows["a"] == {"coverage": 0.5, "coverage_evidence": 1.0, "coverage_prediction": 0.0}
+    assert rows["b"] == {"coverage": 1.0, "coverage_evidence": 1.0, "coverage_prediction": None}
+    assert "c" not in rows  # no weak KC: excluded, not counted as 0
+    sums = coverage_sums(rows)
+    assert sums["weak_kc_learners"] == 2 and sums["coverage_sum"] == 1.5
+    assert sums["weak_kc_learners_prediction"] == 1 and sums["coverage_prediction_sum"] == 0.0
+
+
+def test_paired_differences_pair_rows_and_resample_learners():
+    rows = []
+    for learner, (ref, other) in {"a": (1, 0), "b": (1, 0), "c": (0, 0), "d": (1, 1)}.items():
+        rows.append({"estimator": "bkt", "cutoff": 1, "policy": "rules", "learner_id": learner,
+                     "hit": ref, "rr": None, "ndcg": None, "coverage": None})
+        rows.append({"estimator": "bkt", "cutoff": 1, "policy": "random", "learner_id": learner,
+                     "hit": other, "rr": None, "ndcg": None, "coverage": None})
+    frame = pd.DataFrame(rows)
+    result = paired_differences(frame, reps=500, seed=1)
+    assert list(result["metric"]) == ["hit"]  # metrics without values are skipped
+    hit = result.iloc[0]
+    assert hit["difference"] == 0.5 and hit["paired_rows"] == 4 and hit["learners"] == 4
+    assert 0.0 <= hit["ci_low"] <= 0.5 <= hit["ci_high"] <= 1.0
+    again = paired_differences(frame, reps=500, seed=1).iloc[0]
+    assert (again["ci_low"], again["ci_high"]) == (hit["ci_low"], hit["ci_high"])
 
 
 def test_coverage_stability_and_summary():
