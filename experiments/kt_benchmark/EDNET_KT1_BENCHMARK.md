@@ -1,31 +1,32 @@
-# EdNet-KT1 knowledge-tracing benchmark
+# EdNet-KT1 knowledge-tracing benchmark (Chapter 4)
 
-The project uses EdNet-KT1 to test its choice of knowledge-tracing (KT) model on real English learners. This file records:
-- why the benchmark was added and what data it uses;
-- what was built;
-- how the experiment was run;
-- what it found, and where each result appears in the thesis;
-- what the results do not show.
-
-Status (2026-11-21): six cohorts (300 to 20,000 learners) × five deep models (DKT, SAKT, AKT, DKVMN, SAINT) × three seeds, all evaluated on the same test targets. DKT/SAKT/AKT ran on Colab (run 1). DKVMN/SAINT ran on Colab (run 2) until it ran out of GPU time in the 20,000 cohort; the four missing runs were finished on a local GTX 1070 Ti. The combined workspaces are in `data/benchmarks/ednet_kt1_<N>/`; the figures and tables come from notebook `notebooks/14_kt_results_ednet.ipynb`; the thesis is Chapter 4 (§4.2 to §4.7, Appendix B).
+Which knowledge-tracing (KT) model predicts real English learners' next answer
+best, and how many learners does a deep model need? Six nested cohorts (300 to
+20,000 learners) × five deep models (DKT, SAKT, AKT, DKVMN, SAINT) × three
+seeds, against five simple baselines, all scored on the same test targets.
+Tables and figures: notebook `notebooks/14_kt_results_ednet.ipynb`; fairness
+checks: `notebooks/16_fairness_checks.ipynb`.
 
 ---
 
-## 1. Why this benchmark exists
+## 1. Questions
 
-The model choice was first justified on `english_kt`, the English Learning Events log. Its documentation describes it as **synthetic**: 1,200 generated learners. The course's own promotion gate runs on **simulated** learners. So no real learner backed the claim that a deep KT model (AKT) is worth using.
-
-EdNet-KT1 fills that gap. It is a public log of real learners of English (TOEIC), in the same domain as the reference course. The benchmark answers three questions (thesis §4.1):
+The model choice is tested on real learners of English (TOEIC), the domain of
+the reference course. A second benchmark log (the English Learning Events log)
+is synthetic: 1,200 generated learners.
 
 | | Question |
 |---|---|
 | **E1** | On real learners, how do BKT (default and fitted), DKT, SAKT and AKT rank against non-sequential baselines? |
 | **E2** | How does accuracy change as the number of training learners grows, from a course-sized cohort to many thousands? |
-| **E3** | Is the course's promotion gate (AKT against BKT on the course's own held-out learners) consistent with E1 and E2? |
+| **E3** | Is a course-level promotion gate (a deep model against simple models on the course's own held-out learners) consistent with E1 and E2? |
 
-OULAD was considered and rejected. It records clicks and assessment scores but not item-level correct or incorrect answers, so it cannot train a KT model.
+OULAD was considered and rejected: it records clicks and assessment scores but
+not item-level correct or incorrect answers, so it cannot train a KT model.
 
-**Separation rule.** Benchmark weights, KC ids and learner states never reach Moodle. EdNet outputs live only under `data/benchmarks/` and `data/colab/`. Nothing under `knowledge_tracing/configs/` or `knowledge_tracing/artifacts/` was written. The benchmark justifies the *method*; each course still trains and gates its own model.
+The benchmark is separate data used only for this experiment: its weights, KC
+ids and learner states never reach Moodle. It justifies the *method*; each
+course still trains and gates its own model.
 
 ---
 
@@ -40,7 +41,7 @@ OULAD was considered and rejected. It records clicks and assessment scores but n
 
 Both are in `data/external/ednet/`, which is gitignored. Only the sampled users' files are read from the zip; the 3 GB extraction is never done.
 
-**Adapter** `knowledge_tracing/datasets/ednet_kt1.py`. It maps EdNet to the pipeline's answer-event schema.
+**Adapter** `datasets/ednet_kt1.py`. It maps EdNet to the pipeline's answer-event schema.
 
 | Rule | Choice |
 |---|---|
@@ -70,31 +71,23 @@ Both are in `data/external/ednet/`, which is gitignored. Only the sampled users'
 
 ---
 
-## 3. What was built
+## 3. Code
 
 | Component | Purpose |
 |---|---|
-| `knowledge_tracing/datasets/ednet_kt1.py` | EdNet adapter and nested-cohort sampler, described in §2 |
-| `knowledge_tracing/prepare_data.py` (edited) | accepts `--dataset-name ednet_kt1` |
-| `knowledge_engine/bkt.py` (edited) | adds `fit_bkt_params`, a per-KC BKT grid MLE on the training learners, and `next_answer_predictions_by_kc`. The course's fixed defaults are unchanged. |
-| `knowledge_tracing/hardening.py` | script version of the notebook's significance analysis. It adds the BKT default and fitted rows, the logistic and item/KC-mean baselines, ECE and Brier, 1,000-resample learner bootstrap CIs and paired AUC differences. |
-| `knowledge_tracing/learning_curve.py` | collects test AUC per cohort size and writes `ednet_kt1_learning_curve.csv` and `.png` |
-| `knowledge_tracing/run_ednet_benchmark.sh` | runs every cohort through prepare, pyKT format, training (3 seeds), evaluation, hardening and the learning curve. It is resumable (see below). |
-| `knowledge_tracing/train.py` (edited) | `--skip-existing` reuses a run only if its checkpoint exists and its model and training configuration match. A 2-epoch test run cannot stand in for a full run. |
-| `knowledge_tracing/evaluate.py` (edited) | **bug fix**: reads pyKT's prediction dump under numpy ≥ 2, which prints `np.float64(...)`. Colab and `.venv-kt` both use numpy 2, so evaluation had been failing. |
-| `knowledge_tracing/make_colab_bundle.py` | packs code and cohort CSVs into one zip for Colab. It records git HEAD, uncommitted changes and a SHA-256 for every file. |
-| `knowledge_tracing/notebooks/archive/04_ednet_benchmark_colab.ipynb` | Colab runner: GPU check, Drive, pyKT install (`--no-deps`, so Colab's torch is untouched), 2-minute test run, full run, results view, export |
-| `tests/test_ednet_adapter.py`, `tests/test_kt_resume_and_predictions.py` | 8 tests covering the adapter, the BKT fit, the resume rule and the numpy-2 parser. |
+| `datasets/ednet_kt1.py` | EdNet adapter and nested-cohort sampler, described in §2 |
+| `knowledge_tracing/` (library) | prepare, pyKT format, train (`--skip-existing`), evaluate |
+| `knowledge_engine/bkt.py` | `fit_bkt_params` (per-KC BKT grid MLE on the training learners) |
+| `hardening.py` | baselines (BKT default and fitted, logistic, item/KC means), ECE and Brier, learner-bootstrap CIs, paired AUC differences |
+| `fairness.py` | cross-fitted logistic baseline, AKT without question ids, AKT calibration |
+| `learning_curve.py` | test AUC per cohort size |
+| `run_benchmark.sh`, `run_ednet_benchmark.sh` | every cohort through prepare, pyKT format, training (3 seeds), evaluation, hardening and the learning curve; resumable |
+| `make_colab_bundle.py` | packs code and cohort CSVs into one zip for Colab, with a SHA-256 per file |
+| `tests/test_ednet_adapter.py`, `tests/test_kt_resume_and_predictions.py` | adapter, BKT fit, resume rule, prediction parser |
 
-**Resume behaviour (`RESUME=1`, the default).** After a Colab disconnect, rerunning the same cell redoes only the interrupted run:
-- a prepared cohort is reused;
-- a finished (model, seed) run with the same configuration is reused;
-- evaluation is skipped when its outputs are newer than every finished run.
-
-This was tested on three cases:
-1. an identical rerun skipped every stage;
-2. adding a seed trained only that seed;
-3. a run with its summary deleted retrained only that run, and the result was identical to the original.
+**Resume.** Rerunning the same command redoes only what is missing: a prepared
+cohort is reused, a finished (model, seed) run with the same configuration is
+reused, and evaluation is skipped when its outputs are newer than every run.
 
 ---
 
@@ -119,40 +112,34 @@ This was tested on three cases:
 
 ---
 
-## 5. The run
+## 5. Compute
 
 | | |
 |---|---|
-| Hardware | Google Colab, Tesla T4 (15 GB) |
-| Software | Python 3.13.16, PyTorch 2.14.1 (CUDA 13.0), pyKT 0.0.38, NumPy 2.4.6, pandas 2.2.3, scikit-learn 1.6.1 |
-| Tier | `extended`: cohorts 300, 1,000, 2,000, 5,000, 10,000, 20,000 |
-| Runs | 6 cohorts × 3 models × 3 seeds = 54 trained models |
-| Time | 1.84 GPU-hours of training; 2.68 hours wall time in total |
+| Hardware | Google Colab Tesla T4 (15 GB); the last four 20,000-cohort runs (DKVMN seed 44, SAINT seeds 42–44) on a local GTX 1070 Ti |
+| Software | Python 3.13, PyTorch 2.14.1, pyKT 0.0.38, NumPy 2.4.6, pandas 2.2.3, scikit-learn 1.6.1 |
+| Runs | 6 cohorts × 5 models × 3 seeds = 90 trained models |
 
-| Cohort | Test learners | Targets | GPU min (9 runs) | Wall min |
-|---:|---:|---:|---:|---:|
-| 300 | 60 | 5,986 | 1.1 | 2.0 |
-| 1,000 | 200 | 19,487 | 4.2 | 6.0 |
-| 2,000 | 400 | 35,617 | 6.7 | 9.6 |
-| 5,000 | 1,000 | 88,679 | 14.1 | 20.5 |
-| 10,000 | 2,000 | 180,813 | 29.7 | 42.4 |
-| 20,000 | 4,000 | 364,480 | 54.4 | 80.2 |
+| Cohort | Test learners | Targets | GPU min, DKT/SAKT/AKT (9 runs) |
+|---:|---:|---:|---:|
+| 300 | 60 | 5,986 | 1.1 |
+| 1,000 | 200 | 19,487 | 4.2 |
+| 2,000 | 400 | 35,617 | 6.7 |
+| 5,000 | 1,000 | 88,679 | 14.1 |
+| 10,000 | 2,000 | 180,813 | 29.7 |
+| 20,000 | 4,000 | 364,480 | 54.4 |
 
-**Run 2 (DKVMN, SAINT).** Same Colab environment, notebook `notebooks/archive/05_ednet_benchmark_colab_dkvmn_saint.ipynb`. It stopped during the 20,000 cohort after DKVMN seeds 42–43. Finished locally on 2026-11-21:
-
-- Hardware: GTX 1070 Ti, PyTorch 2.14.1+cu126, pyKT 0.0.38 (`.venv-kt`).
-- Inputs: the Drive download (`data/colab/drive_benchmarks/`, DKVMN/SAINT runs with checkpoints) plus run 1's DKT/SAKT/AKT run summaries and prediction dumps (`data/colab/ednet_kt1_results/`). Split, question map and concept map are byte-identical between the two runs for every cohort (SHA-256).
-- Command: `DATASET=ednet_kt1 TRAIN_MODELS="dkvmn saint" EVAL_FROM_DUMPS="dkt sakt akt" knowledge_tracing/run_benchmark.sh`. Only DKVMN seed 44 and SAINT seeds 42–44 at 20,000 trained (592, 367, 434, 373 s); every other run was reused.
-- DKT/SAKT/AKT checkpoints were not kept, so they are scored from their saved dumps (`evaluate.py --from-dumps`). DKVMN/SAINT were re-scored from their checkpoints.
-- Checks: every finished run's files were SHA-256 identical before and after; the 106 re-scored (model, seed) test AUCs match Colab's to within 4.4e-7.
-
-The 50,000 cohort (`max` tier) was not trained. On a local GTX 1070 Ti an AKT epoch took 102 s at that size, so the cohort needs roughly 5 more hours.
+Every model is scored on the same targets: models whose checkpoints were not
+kept are scored from their saved prediction dumps (`evaluate.py --from-dumps`);
+split, question map and concept map are SHA-256 identical across machines. The
+50,000 cohort was built but not trained (an AKT epoch takes about 102 s on the
+GTX 1070 Ti at that size).
 
 ---
 
 ## 6. Results
 
-### 6.1 Main result: 5,000 learners (thesis Tables 4.2 and 4.3)
+### 6.1 Main result: 5,000 learners
 
 | Model | AUC | Accuracy | Log loss |
 |---|---|---|---|
@@ -185,9 +172,7 @@ The next table uses seed-averaged predictions, with 95% bootstrap intervals:
 
 **Two AKT numbers.** 0.7455 is the mean of three models' AUCs; 0.748 is the AUC of their averaged prediction. Averaging reduces noise, so the second is slightly higher. The thesis states which one each table uses.
 
-### 6.2 Learning curve (thesis Figure 4.1 and Table 4.6)
-
-![EdNet-KT1 learning curve](../data/benchmarks/report/figures/ednet_learning_curve.png)
+### 6.2 Learning curve
 
 | Test AUC | 300 | 1,000 | 2,000 | 5,000 | 10,000 | 20,000 |
 |---|---|---|---|---|---|---|
@@ -202,7 +187,7 @@ The next table uses seed-averaged predictions, with 95% bootstrap intervals:
 | kc_mean | 0.621 | 0.636 | 0.627 | 0.631 | 0.630 | 0.630 |
 | BKT default | 0.592 | 0.580 | 0.580 | 0.579 | 0.578 | 0.579 |
 
-### 6.3 Paired differences (thesis Table 4.7)
+### 6.3 Paired differences
 
 | Cohort (train) | AKT − Logistic | AKT − BKT fitted | AKT − DKT | BKT fitted − default |
 |---|---|---|---|---|
@@ -213,7 +198,7 @@ The next table uses seed-averaged predictions, with 95% bootstrap intervals:
 | 10,000 (7,000) | +0.019 [0.017, 0.020] | +0.106 [0.103, 0.109] | +0.066 [0.064, 0.069] | +0.072 [0.069, 0.075] |
 | 20,000 (14,000) | +0.020 [0.019, 0.021] | +0.116 [0.113, 0.118] | +0.069 [0.067, 0.071] | +0.071 [0.068, 0.073] |
 
-Deep models against each other (thesis table `tab:ednet-paired-by-cohort`):
+Deep models against each other:
 
 | Cohort | AKT − SAINT | AKT − DKVMN | SAINT − SAKT | DKVMN − DKT |
 |---|---|---|---|---|
@@ -226,12 +211,20 @@ Deep models against each other (thesis table `tab:ednet-paired-by-cohort`):
 
 An interval that excludes 0 means the difference is larger than test-learner sampling noise.
 
+### 6.4 Fairness checks (notebook 16)
+
+| Check | Table in notebook 16 (local copy in `results/`) |
+|---|---|
+| Logistic baseline cross-fitted on the training learners instead of fitted on the validation learners | `crossfit_logistic.csv` |
+| AKT with question ids replaced by KC ids (1,000 learners: seeds 42–44; 5,000 learners: seed 42) | `akt_without_question_ids.csv` |
+| AKT calibration before and after temperature scaling on validation learners | `akt_calibration.csv` |
+
 ---
 
 ## 7. What the results mean
 
 1. **E1: AKT is the most accurate KT model on real learners.** At 5,000 learners it beats every baseline significantly: +0.016 over the logistic baseline and +0.097 over fitted BKT. The synthetic log had suggested that deep models add nothing over a simple model. That holds on real data only for small cohorts.
-2. **Much of AKT's lead over DKT and SAKT probably comes from item information.** DKT and SAKT see only the KC, and item_mean alone beats them from 1,000 learners on. No ablation (AKT without item ids) was run, so the split cannot be measured. A fairer test of sequence modelling is AKT against the logistic baseline, because both use item difficulty. That gain is real but modest.
+2. **Much of AKT's lead over DKT and SAKT probably comes from item information.** DKT and SAKT see only the KC, and item_mean alone beats them from 1,000 learners on. The ablation (§6.4) confirms it: without question ids AKT loses 0.026 AUC at 1,000 learners and 0.053 at 5,000, and is then level with DKT (+0.003). A fairer test of sequence modelling is AKT against the logistic baseline, because both use item difficulty. That gain is real but modest.
 3. **E2: how much data a deep model needs.**
    - Against fitted BKT, AKT wins from the smallest cohort (300 learners, 210 for training).
    - Against the logistic baseline, AKT ties at 300 and 1,000 and leads from 2,000 learners (1,400 for training). The lead levels off at about +0.02 from 10,000 learners.
@@ -239,14 +232,14 @@ An interval that excludes 0 means the difference is larger than test-learner sam
    - AKT is still improving at 20,000 learners. Fitted BKT is flat from 300 learners: four parameters per KC are already well estimated.
 4. **BKT with the course's default parameters is barely informative.** It is the weakest non-constant predictor. AUC is about 0.58 at every size, and its ECE (about 0.11) is the only poor calibration in the table. Fitting per KC adds about +0.07.
 5. **Synthetic and real data are consistent at a similar size.** On the synthetic log (1,200 learners), AKT was tied with the logistic baseline (+0.001 [−0.001, 0.004]), and EdNet shows the same tie at 1,000 learners. That is consistent with the synthetic tie being a cohort-size effect, but it does not prove it. The generator's answers depend on item difficulty and ability, which is exactly what the logistic baseline models.
-6. **E3: the course gate.** The gate passed AKT against default BKT on 300 simulated learners. That agrees in direction with EdNet at 300 learners. The gate's comparator is the weakest non-constant predictor tested, so passing it shows that AKT beats Phase 1 *on simulated learners*. It does not show that AKT is the best available model at that size, and it says nothing about real learners.
+6. **E3: the course gate.** A gate that compares a deep model only with default BKT compares it with the weakest non-constant predictor tested. A fair gate compares it with fitted BKT and the logistic baseline, on the course's own held-out learners; the system's gate does this.
 7. **DKVMN and SAINT.** DKVMN tracks DKT at every size (within 0.004). SAINT sees items like AKT but is far behind it up to 5,000 learners (−0.077 at 5,000, below the logistic baseline and slightly below SAKT). It rises to 0.726 at 10,000 (single models still below the logistic baseline's 0.737; the seed-averaged prediction passes it by +0.0035 [0.0018, 0.0050]) and 0.753 at 20,000, within 0.007 of AKT and above the logistic baseline (+0.013). In its untuned configuration, item ids did not help SAINT at small sizes; whether that is data need or configuration was not tested. One difference: SAINT learns a 64-dim embedding per item, AKT one scalar difficulty per item. (pyKT's SAINT reports 1.6M parameters, but it clones the item embedding into each encoder block and only the first block uses it.) On the English log a search moved SAINT by +0.10, so its EdNet numbers may understate it.
 8. **Where the models differ (5,000 cohort).** AKT's AUC is 0.73–0.74 in every position bin; the KC-only models and SAINT drop from about 0.69–0.71 (answers 2–30) to 0.61–0.65 (answers 101–200). The first 30 answers are a common initial block (notebook 11), so position is mixed with item mix and learner selection.
 9. **Seed variance is negligible.** The seed sd is at most 0.011 (DKVMN at 300 learners) and at most 0.001 from 5,000 learners. Cohort size matters far more than seed.
 
-**Design consequences** (thesis §6.2):
-- fit BKT per KC in Phase 1 once enough answers exist;
-- make the gate compare against fitted BKT and the logistic baseline, not default BKT;
+**Design consequences** for the system:
+- fit BKT per KC once a course has enough answers;
+- the gate compares a deep model with fitted BKT and the logistic baseline, not default BKT;
 - the choice of AKT is supported against BKT at every size, and against simple baselines only from about 2,000 learners;
 - a course model's calibration must be checked on the course's own held-out learners.
 
@@ -269,47 +262,23 @@ An interval that excludes 0 means the difference is larger than test-learner sam
 
 ---
 
-## 9. Where it is in the thesis
-
-| Thesis location | Content |
-|---|---|
-| §4.1 | E1–E3 |
-| §4.2 | EdNet adapter rules, funnel and cohorts, pre-processing, exploratory analysis (first-30-answer block, unseen items) — notebooks 10–11 |
-| §4.3 | protocol, early stop, compute (Colab T4; 20,000 DKVMN seed 44 and SAINT on a local GTX 1070 Ti) |
-| §4.4, Tables 4.2 and 4.3 | 5,000-learner results, four findings, plausibility check, synthetic-versus-real paragraph |
-| §4.5 | learning curve (five models), paired differences incl. deep-model pairs by cohort, findings, threshold caveat |
-| §4.6 | E3 consistency paragraph |
-| §4.7 | E1–E3 summary, AUC by answer position, threats to validity |
-| Abstract, §7.1 | headline sentence |
-| §6.1, §6.2, §7.2 | contribution 3; future work (fitted-BKT gate, logistic comparator, 50k and repeated splits, multi-tag); limitations |
-| Appendix B (`app:ednet-run`), Appendix C | cohort and compute tables (GPU per run), environment, reproduction commands |
-
-Figures and tables are generated by notebooks 10–15 into `data/benchmarks/report/` and copied into the thesis report (`figures/kt/`, `tables/kt/`, by `report_utils.sync_to_thesis()`); the thesis `\input`s them.
-
----
-
-## 10. Reproduce
+## 9. Reproduce
 
 ```bash
 # data (not in git): data/external/ednet/EdNet-KT1.zip + questions.csv
-.venv-kt/bin/python knowledge_tracing/datasets/ednet_kt1.py --sizes 300 1000 2000 5000 10000 20000 50000
+.venv-kt/bin/python experiments/kt_benchmark/datasets/ednet_kt1.py --sizes 300 1000 2000 5000 10000 20000 50000
 
 # Local GPU (all five models; resumable)
-DATASET=ednet_kt1 knowledge_tracing/run_benchmark.sh
-# ... or notebook knowledge_tracing/notebooks/13_kt_training_runner.ipynb
+DATASET=ednet_kt1 experiments/kt_benchmark/run_benchmark.sh
+# ... or notebook 13_kt_training_runner.ipynb, locally or on Colab:
+.venv-kt/bin/python experiments/kt_benchmark/make_colab_bundle.py   # -> data/colab/ednet_colab_bundle.zip
+#   upload to Drive as MyDrive/ednet_kt1/ednet_colab_bundle.zip, open notebook 13 on a GPU runtime
 
-# Google Colab
-.venv-kt/bin/python knowledge_tracing/make_colab_bundle.py   # -> data/colab/ednet_colab_bundle.zip
-#   upload to Drive as MyDrive/ednet_kt1/ednet_colab_bundle.zip
-#   open knowledge_tracing/notebooks/13_kt_training_runner.ipynb on a GPU runtime
-#   (the archived 04/05 notebooks are the record of the original runs)
-
-# Tables and figures (CPU): notebooks 10, 11 and 14
-.venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace knowledge_tracing/notebooks/14_kt_results_ednet.ipynb
+# Tables, figures and fairness checks (CPU)
+.venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/kt_benchmark/notebooks/14_kt_results_ednet.ipynb
+.venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/kt_benchmark/notebooks/16_fairness_checks.ipynb
 ```
 
-Output locations:
-- Per-cohort results (five models): `data/benchmarks/ednet_kt1_<N>/kt/artifacts/evaluation/`, which holds `test_comparison.*`, `hardening_report.md`, `hardening_{metrics,auc_ci,paired_auc,bkt_fitted_params}.csv` and per-target `predictions/`.
-- Original Colab exports: `data/colab/ednet_kt1_results/` (run 1) and `data/colab/drive_benchmarks/` (run 2).
-- Run logs: `data/colab/ednet_kt1_results/logs/` (run 1), `data/benchmarks/ednet_run_20k_local.log` (local completion).
-- Model checkpoints: DKVMN/SAINT locally under `data/benchmarks/`; DKT/SAKT/AKT on Drive only (not downloaded).
+Per-cohort outputs (not in git): `data/benchmarks/ednet_kt1_<N>/kt/artifacts/evaluation/`
+(`test_comparison.*`, `hardening_*.csv`, per-target `predictions/`). The
+aggregate tables are shown in notebooks 14–16.
