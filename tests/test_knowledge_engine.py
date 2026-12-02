@@ -161,12 +161,20 @@ def test_readiness_reports_each_unmet_threshold():
     assert not empty["ready"] and len(empty["unmet"]) == 3
 
 
-def test_gate_keeps_bkt_unless_the_deep_model_is_clearly_better():
-    assert phase.decide_promotion(0.70, 0.705, margin=0.01)[0] is False
-    assert phase.decide_promotion(0.70, 0.69, margin=0.01)[0] is False
-    assert phase.decide_promotion(0.70, None)[0] is False
-    promoted, reason = phase.decide_promotion(0.70, 0.72, margin=0.01)
-    assert promoted is True and "0.7200" in reason
+def test_gate_promotes_only_when_both_intervals_are_above_zero():
+    def diffs(fitted, logistic):
+        return {
+            "deep - bkt_fitted": {"difference": 0.02, "ci_95": fitted},
+            "deep - logistic": {"difference": 0.01, "ci_95": logistic},
+        }
+
+    promoted, reason = phase.decide_promotion(diffs([0.01, 0.03], [0.001, 0.02]))
+    assert promoted is True and "bkt_fitted" in reason and "logistic" in reason
+    # Beats fitted BKT but ties the logistic baseline: not promoted.
+    promoted, reason = phase.decide_promotion(diffs([0.01, 0.03], [-0.004, 0.02]))
+    assert promoted is False and "logistic" in reason.split("(beaten")[0]
+    assert phase.decide_promotion({})[0] is False
+    assert phase.decide_promotion({"deep - bkt_fitted": {"difference": 0.1, "ci_95": [0.05, 0.2]}})[0] is False
 
 
 def test_training_is_not_started_when_data_is_not_ready(tmp_path, monkeypatch):

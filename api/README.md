@@ -41,12 +41,12 @@ docs, no CORS: Moodle's PHP is the only client.
 | `POST /v1/courses/{c}/runs?wait=1` | rebuild the course (~1 min) |
 | `GET /v1/jobs/{id}` | a job's state, timings, bundle, error |
 | `GET /v1/jobs?course_id=&limit=` | recent jobs, newest first (kept in memory while the service runs; engine dashboard) |
-| `GET /v1/courses/{c}/status` | readiness per learner population, the recorded decision (phase, estimator, gate AUCs), last full run (engine dashboard) |
+| `GET /v1/courses/{c}/status` | readiness per learner population, the recorded decision (stage, estimator, gate AUCs), last full run (engine dashboard) |
 | `POST /v1/courses/{c}/train?population=` | train the course's deep model and apply the promotion gate, as a `train` job in the PyTorch environment. Refused with 409 while the course is not ready; never forced (`--force` stays a manual CLI step). Started only by an administrator from the engine dashboard. |
 | `GET /v1/courses/{c}/bundles/{id}.zip` | a finished bundle (410 once a newer run replaced it) |
 | `GET /v1/courses/{c}/learners/{u}/profile` | profile, dimensions, skills, KCs with levels, quiz attempts (JSON) |
 | `GET /v1/courses/{c}/learners/{u}/recommendations` | the queue and the failure branches (JSON) |
-| `GET /v1/courses/{c}/cohort` | learners by population and phase, pending refreshes |
+| `GET /v1/courses/{c}/cohort` | learners by population and estimator stage, pending refreshes |
 
 `?wait=1` blocks up to `ENGINE_API_WAIT_SECONDS` (120) and then answers 202
 with the job id. A failed job answers 502 with its error.

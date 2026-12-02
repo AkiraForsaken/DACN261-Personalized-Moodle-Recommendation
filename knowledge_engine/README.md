@@ -9,13 +9,13 @@ The central problem it solves: a new course has no data, but every learner
 needs a profile from the first day, and a stronger model should take over only
 when the course's own data shows that it is better.
 
-## Phases
+## Estimator stages
 
-| Phase          | Estimator in charge                               | Condition                                                           |
-| -------------- | ------------------------------------------------- | ------------------------------------------------------------------- |
-| 1 Cold start   | Item-level BKT with fixed priors                  | Default. Works with zero answers.                                   |
-| 2 Training     | BKT (a deep model is trained but not trusted yet) | Readiness thresholds met; the trained model did not beat BKT.       |
-| 3 Personalised | Deep KT model (AKT)                               | The trained model beat BKT on held-out learners of the same course. |
+| Stage (`phase` in the record) | Estimator in charge | Condition |
+| --- | --- | --- |
+| Cold start (1) | Item-level BKT with fixed default parameters | Default. Works with zero answers. |
+| Trained (2) | **Fitted BKT** (per-KC parameters fitted on the course's training learners), or default BKT if fitting did not raise its held-out AUC; a deep model is trained but not promoted | Readiness thresholds met; the deep model did not beat both fitted BKT and the logistic baseline. |
+| Promoted (3) | Deep KT model (AKT), probabilities temperature-scaled | The deep model beat fitted BKT **and** the logistic baseline on held-out learners, each with a 95 % interval above zero. |
 
 **BKT** (Bayesian Knowledge Tracing) treats each KC as known or not known and
 updates that belief after every answer, with four fixed parameters: prior
@@ -32,13 +32,29 @@ course's own answers, never on the benchmark.
 by default at least 100 learners with answers, 5,000 answer events, and 80 %
 of the KCs with at least 20 answers each (`config.py`).
 
-**The promotion gate.** `train` splits learners into train, validation and
-test folds, trains the deep model, and scores BKT on exactly the same held-out
-test targets. The deep model is promoted only if its AUC beats BKT's by at
-least `GATE_MIN_AUC_MARGIN` (0.01). The decision is stored in the course
-workspace (`knowledge/active_model.json`); the model itself lives in the
-workspace's `kt/` folder. Retraining repeats the whole of Phase 2, including
-the gate.
+**The promotion gate** (`phase.run_gate`, `opponents.py`). `train` splits learners into
+train, validation and test folds and trains the deep model. Then four
+predictors are scored on exactly the deep model's held-out test targets:
+
+| Predictor | Fitted on |
+| --- | --- |
+| default BKT | nothing (fixed parameters) |
+| fitted BKT | per-KC grid maximum likelihood on the training learners; KCs with fewer than 30 training answers keep the defaults |
+| logistic baseline | 4 features (item and KC difficulty, running accuracy, position), cross-fitted on the training learners (5 groups) |
+| deep model (AKT) | training learners; seed chosen on validation AUC |
+
+The deep model is promoted only if the lower bound of the paired
+learner-bootstrap 95 % interval of AUC(deep) − AUC(fitted BKT) **and** of
+AUC(deep) − AUC(logistic) is above zero (1,000 resamples of test learners).
+Otherwise fitted BKT is in charge, or default BKT if fitting did not raise
+BKT's held-out AUC. A temperature is fitted on the deep model's validation
+predictions; `estimate` applies it to a promoted model's probabilities, which
+the weak-area threshold (0.60) uses directly. The record
+(`knowledge/active_model.json`) keeps all AUCs, intervals, ECEs and the
+temperature; fitted parameters are in `kt/artifacts/bkt_fitted.json`. Fitted
+BKT, like the deep model, scores only the learners (real or simulated) and the
+question mapping it was fitted on. Retraining repeats the whole training step,
+including the gate.
 
 ## Commands
 
@@ -82,22 +98,22 @@ run it deliberately when `status` says the data is ready.
 
 ## Safeguards
 
-- A promoted model is used only for the population and question mapping it was
-  trained on. Otherwise `estimate` falls back to BKT and records why. A model
+- A promoted model is used only for the learner group (real or simulated) and
+  question mapping it was trained on. Otherwise `estimate` falls back to BKT and records why. A model
   trained on simulated learners is therefore never applied to real ones, and a
   changed question bank requires a retrain.
-- The population is a property of each learner (`is_simulated` in
-  `learner_roster.csv`), not of the data directory. In a cohort that mixes
-  real and simulated learners, `estimate` chooses the estimator per
-  population: simulated learners can be in Phase 3 while a real learner in the
-  same course is in Phase 1. The manifest lists the decision under
-  `by_population`.
-- `train` uses the answers of one population only and records it as
-  `training_population`; real and simulated answers are never pooled. With
-  both present the default is `simulated`; pass `--population moodle_collector`
-  once the real learners meet the readiness thresholds themselves.
-- The gate scores BKT on exactly the prediction targets of the deep model's
-  held-out test split and requires a margin (`GATE_MIN_AUC_MARGIN`).
+- Whether a learner is real or simulated is recorded per learner
+  (`is_simulated` in `learner_roster.csv`). In a course with both, `estimate`
+  chooses the estimator per group: simulated learners can have a promoted
+  model while a real learner of the same course is at cold start. The
+  manifest lists the decision under `by_population`.
+- `train` uses the answers of one group and records it as
+  `training_population`. With both present the default is `simulated`; pass
+  `--population moodle_collector` once the real learners meet the readiness
+  thresholds themselves.
+- The gate scores every opponent on exactly the prediction targets of the
+  deep model's held-out test split; a learner-bootstrap interval, not a fixed
+  margin, decides.
 - Simulator output carries `simulation_manifest.json` and `is_simulated = 1`
   on every roster row; everything derived from those learners is labelled
   `source_population = simulated`. The simulator refuses to write into a

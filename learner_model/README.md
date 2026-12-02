@@ -18,7 +18,7 @@ the teacher pages read. No benchmark dataset is an input.
 | weak areas | which KCs are a concern, and is that based on answers or on a prediction? | `weak_areas.csv` |
 | activity state | which quizzes are passed or failed, which lessons were viewed, when? | `learner_activity_state.csv` |
 | behaviour, engagement, history | how often, how long and how regularly does the learner work? | `learner_behavior.csv`, `learner_engagement.csv`, `learner_history.csv` |
-| profile | one summary row per learner: population, estimator phase, component status | `learner_profile.csv` |
+| profile | one summary row per learner: population, estimator stage, component status | `learner_profile.csv` |
 | quiz history | every finished attempt, score and pass mark | `learner_quiz_attempts.csv` |
 
 Every column is defined in [the data contract](docs/learner_model_data_contract.md)
