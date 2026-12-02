@@ -28,10 +28,42 @@ from .rules import (
 )
 
 POLICY_RULES = "rules"
+# The rules without the two behaviour-log rules of 1.4.0 (= recommender 1.3.0);
+# an ablation for the replay, not a policy for Moodle.
+POLICY_RULES_WITHOUT_CONTEXT = "rules_without_context"
 POLICIES = (
-    POLICY_RULES, "course_order", "popularity", "random", "content_based", "item_cf"
+    POLICY_RULES, POLICY_RULES_WITHOUT_CONTEXT,
+    "course_order", "popularity", "random", "content_based", "item_cf",
 )
 PERSONALISED_BASES = (schemas.BASIS_EVIDENCE, schemas.BASIS_PREDICTION)
+
+
+def reference_time(inputs):
+    """Unix seconds the list is made for.
+
+    The build's as-of cutoff when there is one (the replay); otherwise the
+    latest activity of any learner in the export, which in a live course is
+    close to now and in a backdated simulated course is that course's "now".
+    Cached on the inputs.
+    """
+    cached = getattr(inputs, "_reference_time", None)
+    if cached is not None:
+        return cached
+    import pandas as pd
+
+    value = None
+    if inputs.as_of:
+        stamp = pd.to_datetime(inputs.as_of, utc=True, errors="coerce")
+        if not pd.isna(stamp):
+            value = stamp.timestamp()
+    if value is None:
+        times = [l.last_active for l in inputs.learners.values() if l.last_active is not None]
+        value = max(times) if times else None
+    try:
+        inputs._reference_time = value
+    except AttributeError:
+        pass
+    return value
 
 
 def recommend(
@@ -44,10 +76,20 @@ def recommend(
     yet passed; otherwise the top-N alone. Baselines always return their top-N.
     """
     context = context or {}
+    if policy == POLICY_RULES_WITHOUT_CONTEXT:
+        from .rules import CONTEXT_RULES
+
+        token = CONTEXT_RULES.set(False)
+        try:
+            return recommend(learner, inputs, POLICY_RULES, top_n, context, full_queue)
+        finally:
+            CONTEXT_RULES.reset(token)
     if policy == POLICY_RULES:
         rank = order_queue if full_queue else select
         chosen = rank(
-            remediation_candidates(learner, inputs.course, inputs.low_accuracy),
+            remediation_candidates(
+                learner, inputs.course, inputs.low_accuracy, now=reference_time(inputs)
+            ),
             forward_candidates(learner, inputs.course, config.MAX_PREPARE),
             top_n,
             config.MAX_REMEDIATION,
