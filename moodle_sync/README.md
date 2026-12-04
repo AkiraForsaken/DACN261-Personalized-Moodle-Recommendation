@@ -35,7 +35,7 @@ docker exec moodle-docker-webserver-1 php /var/www/html/admin/cli/upgrade.php --
 python moodle-sync.py push --course <id>         # first snapshot of a course
 ```
 
-Current versions: `local_microlearning` 0.4.0, `block_microlearning` 0.2.0
+Current versions: `local_microlearning` 0.6.0, `block_microlearning` 0.2.0
 (each plugin's `version.php`).
 
 `build-course` adds the block to a new course when the plugin is installed. On

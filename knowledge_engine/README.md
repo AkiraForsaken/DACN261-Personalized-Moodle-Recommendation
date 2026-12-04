@@ -18,8 +18,9 @@ when the course's own data shows that it is better.
 | Promoted (3) | Deep KT model (AKT), probabilities temperature-scaled | The deep model beat fitted BKT **and** the logistic baseline on held-out learners, each with a 95 % interval above zero. |
 
 **BKT** (Bayesian Knowledge Tracing) treats each KC as known or not known and
-updates that belief after every answer, with four fixed parameters: prior
-knowledge, learning rate, slip and guess (`config.py`). It needs no training,
+updates that belief after every answer, with four parameters per KC: prior
+knowledge, learning rate, slip and guess. At cold start they are the fixed
+defaults of `config.py`; once trained, fitted values replace them. It needs no training,
 so it works from the first answer, and an unanswered KC simply keeps its
 prior.
 
@@ -167,9 +168,11 @@ the gate's AUCs.
 - The oracle AUC exists for simulated learners only. It bounds what the
   models could reach *on this generator*; for real learners there is no such
   bound, and none may be reported.
-- BKT parameters are fixed configuration values, not fitted to the course.
-  (`bkt.fit_bkt_params` fits them per KC, but only the benchmark uses it.)
-- Readiness thresholds and the gate margin are configuration choices.
+- Default BKT parameters (cold start) are fixed configuration values, not
+  calibrated. Fitted BKT replaces them only after `train`, per KC with enough
+  training answers, and only for the learner group and mapping it was fitted on.
+- Readiness thresholds, the 95 % interval level and the 1,000 bootstrap
+  resamples of the gate are configuration choices.
 - The simulator's answer model is not BKT, so the gate is not rigged, but
   results on simulated learners show only that the pipeline works. They are
   not evidence that the estimates are valid for real learners.
