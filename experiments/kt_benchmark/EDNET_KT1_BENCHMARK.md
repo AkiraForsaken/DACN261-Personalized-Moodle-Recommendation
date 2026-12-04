@@ -4,8 +4,8 @@ Which knowledge-tracing (KT) model predicts real English learners' next answer
 best, and how many learners does a deep model need? Six nested cohorts (300 to
 20,000 learners) × five deep models (DKT, SAKT, AKT, DKVMN, SAINT) × three
 seeds, against five simple baselines, all scored on the same test targets.
-Tables and figures: notebook `notebooks/14_kt_results_ednet.ipynb`; fairness
-checks: `notebooks/16_fairness_checks.ipynb`.
+Tables and figures: notebook `experiments/notebooks/04_kt_benchmark_results.ipynb`;
+fairness checks: `experiments/notebooks/05_kt_benchmark_fairness.ipynb`.
 
 ---
 
@@ -211,9 +211,9 @@ Deep models against each other:
 
 An interval that excludes 0 means the difference is larger than test-learner sampling noise.
 
-### 6.4 Fairness checks (notebook 16)
+### 6.4 Fairness checks (notebook 05)
 
-| Check | Table in notebook 16 (local copy in `results/`) |
+| Check | Table in notebook 05 (local copy in `experiments/results/kt_benchmark/`) |
 |---|---|
 | Logistic baseline cross-fitted on the training learners instead of fitted on the validation learners | `crossfit_logistic.csv` |
 | AKT with question ids replaced by KC ids (1,000 learners: seeds 42–44; 5,000 learners: seed 42) | `akt_without_question_ids.csv` |
@@ -234,7 +234,7 @@ An interval that excludes 0 means the difference is larger than test-learner sam
 5. **Synthetic and real data are consistent at a similar size.** On the synthetic log (1,200 learners), AKT was tied with the logistic baseline (+0.001 [−0.001, 0.004]), and EdNet shows the same tie at 1,000 learners. That is consistent with the synthetic tie being a cohort-size effect, but it does not prove it. The generator's answers depend on item difficulty and ability, which is exactly what the logistic baseline models.
 6. **E3: the course gate.** A gate that compares a deep model only with default BKT compares it with the weakest non-constant predictor tested. A fair gate compares it with fitted BKT and the logistic baseline, on the course's own held-out learners; the system's gate does this.
 7. **DKVMN and SAINT.** DKVMN tracks DKT at every size (within 0.004). SAINT sees items like AKT but is far behind it up to 5,000 learners (−0.077 at 5,000, below the logistic baseline and slightly below SAKT). It rises to 0.726 at 10,000 (single models still below the logistic baseline's 0.737; the seed-averaged prediction passes it by +0.0035 [0.0018, 0.0050]) and 0.753 at 20,000, within 0.007 of AKT and above the logistic baseline (+0.013). In its untuned configuration, item ids did not help SAINT at small sizes; whether that is data need or configuration was not tested. One difference: SAINT learns a 64-dim embedding per item, AKT one scalar difficulty per item. (pyKT's SAINT reports 1.6M parameters, but it clones the item embedding into each encoder block and only the first block uses it.) On the English log a search moved SAINT by +0.10, so its EdNet numbers may understate it.
-8. **Where the models differ (5,000 cohort).** AKT's AUC is 0.73–0.74 in every position bin; the KC-only models and SAINT drop from about 0.69–0.71 (answers 2–30) to 0.61–0.65 (answers 101–200). The first 30 answers are a common initial block (notebook 11), so position is mixed with item mix and learner selection.
+8. **Where the models differ (5,000 cohort).** AKT's AUC is 0.73–0.74 in every position bin; the KC-only models and SAINT drop from about 0.69–0.71 (answers 2–30) to 0.61–0.65 (answers 101–200). The first 30 answers are a common initial block (notebook 02), so position is mixed with item mix and learner selection.
 9. **Seed variance is negligible.** The seed sd is at most 0.011 (DKVMN at 300 learners) and at most 0.001 from 5,000 learners. Cohort size matters far more than seed.
 
 **Design consequences** for the system:
@@ -270,15 +270,15 @@ An interval that excludes 0 means the difference is larger than test-learner sam
 
 # Local GPU (all five models; resumable)
 DATASET=ednet_kt1 experiments/kt_benchmark/run_benchmark.sh
-# ... or notebook 13_kt_training_runner.ipynb, locally or on Colab:
+# ... or notebook 03_kt_benchmark_training.ipynb, locally or on Colab:
 .venv-kt/bin/python experiments/kt_benchmark/make_colab_bundle.py   # -> data/colab/ednet_colab_bundle.zip
-#   upload to Drive as MyDrive/ednet_kt1/ednet_colab_bundle.zip, open notebook 13 on a GPU runtime
+#   upload to Drive as MyDrive/ednet_kt1/ednet_colab_bundle.zip, open notebook 03 on a GPU runtime
 
 # Tables, figures and fairness checks (CPU)
-.venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/kt_benchmark/notebooks/14_kt_results_ednet.ipynb
-.venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/kt_benchmark/notebooks/16_fairness_checks.ipynb
+.venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/notebooks/04_kt_benchmark_results.ipynb
+.venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/notebooks/05_kt_benchmark_fairness.ipynb
 ```
 
 Per-cohort outputs (not in git): `data/benchmarks/ednet_kt1_<N>/kt/artifacts/evaluation/`
 (`test_comparison.*`, `hardening_*.csv`, per-target `predictions/`). The
-aggregate tables are shown in notebooks 14–16.
+aggregate tables are shown in notebooks 04 and 05.

@@ -1,5 +1,5 @@
 """
-Shared helpers for the Chapter 4 notebooks (experiments/kt_benchmark/notebooks/1x_*.ipynb).
+Shared helpers for the knowledge-tracing benchmark notebooks (experiments/notebooks/0[1-4]_*.ipynb, A1_*.ipynb).
 
 * ``setup()`` finds the repository locally, or on Colab unpacks the bundle
   from Drive and links the benchmark folders that the GPU runs wrote there.

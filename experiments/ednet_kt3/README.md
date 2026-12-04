@@ -2,8 +2,9 @@
 
 The system's knowledge model and recommendations, evaluated on 1,000 real
 learners of a public English-learning log. Open
-[`ednet_kt3_evaluation.ipynb`](ednet_kt3_evaluation.ipynb) for the full
-experiment: every table and chart is in its saved outputs.
+[`06_real_learners_ednet_kt3.ipynb`](../notebooks/06_real_learners_ednet_kt3.ipynb)
+for the full experiment: every table and chart is in its saved outputs. This
+folder holds the code that converts EdNet-KT3 into a course export.
 
 ## Data (not in the repository)
 
@@ -54,7 +55,7 @@ by hand:
 ## Results
 
 The notebook shows all of them. Running it also writes these aggregate
-tables to `results/`, a local copy that is not in git:
+tables to `experiments/results/ednet_kt3/`, a local copy that is not in git:
 
 | File | Content |
 | --- | --- |

@@ -2,9 +2,9 @@
 
 Each experiment notebook runs the same commands a person would type (shown
 before they run) and shows every result in its outputs; the executed notebook
-is the published record. It also writes **aggregate** tables into the
-experiment's ``results/`` folder, a local copy for quoting numbers that is not
-in git. Raw data, course workspaces and per-learner files stay in ``data/``
+is the published record. It also writes **aggregate** tables into
+``experiments/results/<experiment>/``, a local copy for quoting numbers that is
+not in git. Raw data, course workspaces and per-learner files stay in ``data/``
 and ``courses/``.
 """
 

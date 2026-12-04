@@ -168,10 +168,10 @@ Each experiment is an executed notebook whose saved outputs show every result
 
 | Question | How it is answered | Notebook |
 | --- | --- | --- |
-| Do the recommendations reach real learners' weak skills, were those skills really weak, and how do the rules compare with five simpler recommenders? | Offline replay on 1,000 real learners of EdNet-KT3, converted into the files of a course export, against course order, popularity, random, content-based and item-based collaborative filtering; 95 % intervals over learners | [experiments/ednet_kt3](experiments/ednet_kt3/ednet_kt3_evaluation.ipynb) |
-| Which knowledge model should a course use? | The promotion gate on the same real learners and on the reference course | same, and [experiments/reference_course](experiments/reference_course/reference_course_evaluation.ipynb) |
-| Does the whole system work inside Moodle, with every rule? | A reference Moodle course with simulated learners whose attempts are stored by Moodle itself: full pipeline, gate, replay, import and refresh | [experiments/reference_course](experiments/reference_course/reference_course_evaluation.ipynb), `moodle_setup/` |
-| Which knowledge-tracing model to build on, and how many learners does it need? | Five deep models against BKT and logistic baselines on EdNet-KT1 cohorts of 300 to 20,000 learners and a synthetic English log, with fairness checks | [experiments/kt_benchmark/notebooks](experiments/kt_benchmark/notebooks/) |
+| Do the recommendations reach real learners' weak skills, were those skills really weak, and how do the rules compare with five simpler recommenders? | Offline replay on 1,000 real learners of EdNet-KT3, converted into the files of a course export, against course order, popularity, random, content-based and item-based collaborative filtering; 95 % intervals over learners | [06_real_learners_ednet_kt3](experiments/notebooks/06_real_learners_ednet_kt3.ipynb) |
+| Which knowledge model should a course use? | The promotion gate on the same real learners and on the reference course | same, and [07_reference_course](experiments/notebooks/07_reference_course.ipynb) |
+| Does the whole system work inside Moodle, with every rule? | A reference Moodle course with simulated learners whose attempts are stored by Moodle itself: full pipeline, gate, replay, import and refresh | [07_reference_course](experiments/notebooks/07_reference_course.ipynb), `moodle_setup/` |
+| Which knowledge-tracing model to build on, and how many learners does it need? | Five deep models against BKT and logistic baselines on EdNet-KT1 cohorts of 300 to 20,000 learners and a synthetic English log, with fairness checks | [01–05](experiments/notebooks/), appendix A1 |
 
 **Limits of the evidence.** Nobody has yet followed these recommendations, so
 the replay measures whether weak skills are reached and were really weak, and

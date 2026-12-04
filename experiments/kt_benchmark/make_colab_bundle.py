@@ -60,12 +60,11 @@ CODE_FILES = [
     "experiments/kt_benchmark/eda.py",
     "experiments/kt_benchmark/kt_results.py",
     "experiments/kt_benchmark/report_utils.py",
-    "experiments/kt_benchmark/notebooks/10_ednet_data_preparation.ipynb",
-    "experiments/kt_benchmark/notebooks/11_ednet_eda.ipynb",
-    "experiments/kt_benchmark/notebooks/12_english_data_preparation_and_eda.ipynb",
-    "experiments/kt_benchmark/notebooks/13_kt_training_runner.ipynb",
-    "experiments/kt_benchmark/notebooks/14_kt_results_ednet.ipynb",
-    "experiments/kt_benchmark/notebooks/15_kt_results_english.ipynb",
+    "experiments/notebooks/01_kt_benchmark_data.ipynb",
+    "experiments/notebooks/02_kt_benchmark_eda.ipynb",
+    "experiments/notebooks/03_kt_benchmark_training.ipynb",
+    "experiments/notebooks/04_kt_benchmark_results.ipynb",
+    "experiments/notebooks/A1_synthetic_english_log.ipynb",
     "experiments/kt_benchmark/datasets/__init__.py",
     "experiments/kt_benchmark/datasets/ednet_kt1.py",
     "knowledge_tracing/configs/model_configs.json",
@@ -75,7 +74,7 @@ CODE_FILES = [
     "knowledge_engine/config.py",
     "knowledge_engine/schemas.py",
     # English Learning Events (synthetic): raw log, the curated preparation and the
-    # curated run's search and test metrics, read-only, for notebooks 12 and 15.
+    # curated run's search and test metrics, read-only, for appendix notebook A1.
     "data/raw/english_learning_events.csv",
     "data/processed/split_assignments.csv",
     "data/processed/question_map.csv",

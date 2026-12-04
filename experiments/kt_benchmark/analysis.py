@@ -26,7 +26,7 @@ import pandas as pd
 from sklearn.metrics import roc_auc_score
 
 _NP_SCALAR = re.compile(r"np\.(?:float|int)(?:16|32|64)\(([^()]*)\)")
-POSITION_BINS = [(2, 10), (11, 30), (31, 100), (101, 200)]  # 30: the common opening block in EdNet (notebook 11)
+POSITION_BINS = [(2, 10), (11, 30), (31, 100), (101, 200)]  # 30: the common opening block in EdNet (notebook 02)
 
 
 def _ints(cell) -> list[int]:
