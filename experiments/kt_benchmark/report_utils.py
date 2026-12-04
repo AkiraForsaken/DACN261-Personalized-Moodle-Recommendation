@@ -1,8 +1,8 @@
 """
 Shared helpers for the knowledge-tracing benchmark notebooks (experiments/notebooks/0[1-4]_*.ipynb, A1_*.ipynb).
 
-* ``setup()`` finds the repository locally, or on Colab unpacks the bundle
-  from Drive and links the benchmark folders that the GPU runs wrote there.
+* ``setup()`` finds the repository and makes it the working directory (on
+  Colab, experiments/colab.py has cloned it and unpacked the data first).
 * ``save_fig`` / ``save_table`` write every figure (PNG, 200 dpi) and every
   LaTeX table fragment to data/benchmarks/report/, so the thesis \\input's
   generated files and no number is copied by hand.
@@ -17,11 +17,8 @@ from __future__ import annotations
 import os
 import shutil
 import sys
-import zipfile
 from pathlib import Path
 
-DRIVE_ROOT = Path("/content/drive/MyDrive/ednet_kt1")
-COLAB_REPO = Path("/content/ednet")
 THESIS_DIR = Path("thesis_docs/reports/DACN_HK261")
 MODELS = ["dkt", "sakt", "akt", "dkvmn", "saint"]
 MODEL_LABEL = {"dkt": "DKT", "sakt": "SAKT", "akt": "AKT", "dkvmn": "DKVMN", "saint": "SAINT"}
@@ -34,34 +31,17 @@ def in_colab() -> bool:
 
 
 def setup() -> Path:
-    """Return the repository root and make it the working directory."""
+    """Return the repository root and make it the working directory.
+
+    On Colab the notebook's first cell (experiments/colab.py) has already
+    cloned the repository and unpacked the data into it.
+    """
     global ROOT
-    if in_colab():
-        from google.colab import drive  # type: ignore
-
-        drive.mount("/content/drive")
-        if not (COLAB_REPO / "knowledge_tracing").exists():
-            import time
-
-            with zipfile.ZipFile(DRIVE_ROOT / "ednet_colab_bundle.zip") as zf:
-                for info in zf.infolist():  # keep timestamps: the runner compares mtimes
-                    path = zf.extract(info, COLAB_REPO)
-                    mtime = time.mktime(info.date_time + (0, 0, -1))
-                    os.utime(path, (mtime, mtime))
-        # Results of the GPU runs (and the report folder) live on Drive.
-        bench = COLAB_REPO / "data" / "benchmarks"
-        if bench.exists() and not bench.is_symlink():
-            shutil.rmtree(bench)
-        if not bench.exists():
-            (DRIVE_ROOT / "data" / "benchmarks").mkdir(parents=True, exist_ok=True)
-            bench.symlink_to(DRIVE_ROOT / "data" / "benchmarks", target_is_directory=True)
-        root = COLAB_REPO
-    else:
-        root = Path.cwd().resolve()
-        while not (root / "knowledge_tracing").is_dir():
-            if root.parent == root:
-                raise SystemExit("Run the notebook inside the repository.")
-            root = root.parent
+    root = Path.cwd().resolve()
+    while not (root / "knowledge_tracing").is_dir():
+        if root.parent == root:
+            raise SystemExit("Run the notebook inside the repository.")
+        root = root.parent
     os.chdir(root)
     for p in (root, root / "knowledge_tracing", root / "experiments" / "kt_benchmark"):
         if str(p) not in sys.path:
@@ -78,11 +58,8 @@ def report_dir() -> Path:
 
 
 def ednet_bench_dir() -> Path:
-    """Local five-model runs if present, else the exported Colab results."""
-    local = Path("data/benchmarks")
-    if (local / "ednet_kt1_5000/kt/artifacts/evaluation/test_comparison.csv").exists():
-        return local
-    return Path("data/colab/ednet_kt1_results/benchmarks")
+    """Folder of the EdNet-KT1 benchmark runs."""
+    return Path("data/benchmarks")
 
 
 def style():
