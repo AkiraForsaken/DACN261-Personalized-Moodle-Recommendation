@@ -40,10 +40,11 @@ Moodle.
 
 ## Run
 
-Open the notebook and run all cells (`.venv-kt`). Existing outputs are reused;
-`RERUN = True` recomputes the conversion (about 1 minute), the promotion gate
-(about 5 minutes with a GPU) and the replay (about 5 minutes). The same steps
-by hand:
+Open the notebook and run all cells (`.venv-kt`, or Colab: [../COLAB.md](../COLAB.md)).
+`RUN = "saved"` shows the stored results; `"recompute"` redoes the promotion
+gate from the saved predictions and the replay on CPU, without training;
+`"retrain"` trains AKT again (GPU). The conversion runs only when the workspace
+is missing (it needs the EdNet-KT3 archive). The same steps by hand:
 
 ```bash
 .venv-kt/bin/python -m experiments.ednet_kt3 convert --learners 1000

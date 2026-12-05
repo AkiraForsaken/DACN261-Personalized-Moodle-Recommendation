@@ -104,7 +104,7 @@ Ordered by how much each weak point limits what can be claimed.
 | **Deep models untuned on EdNet.** One configuration was used for all cohorts; the search (A1) ran only on the synthetic log. | AKT's tie with the logistic baseline at 1,000 learners could shift with tuning. | A validation-only search for AKT at 1,000 and 2,000 learners (the sizes where the decision changes). |
 | **Small held-out groups.** The gate on EdNet-KT3 uses 200 test learners; the reference course 58. | Intervals are wide; one split. | Repeat the gate over several learner splits and report how often each decision is reached. |
 | **The absence effect is an association.** | Learners who return after a long break may differ from others. | Model accuracy within learner and KC, with the item's difficulty, and fit a forgetting half-life. That half-life could then replace the fixed 7 days. |
-| **Data not in the repository.** | An outsider can read every result but cannot rerun 06 or 07 without downloading EdNet or rebuilding the course. | Data-access steps at the top of each notebook (EdNet is public under CC BY-NC 4.0); the reference course can be rebuilt with `moodle_setup`. |
+| **Data not in the repository.** | An outsider can read every result but cannot rerun a notebook without the data. | The data zips for Colab ([COLAB.md](COLAB.md)) could be published as a dataset release (EdNet is CC BY-NC 4.0, so a non-commercial copy with attribution is allowed); the reference course can be rebuilt with `moodle_setup`. |
 
 ## Folder map
 
@@ -118,6 +118,7 @@ Ordered by how much each weak point limits what can be claimed.
 | `course_gate/` | Oracle AUC on a simulated course (the best any model could reach on the simulator's answers) | No |
 | `kt_benchmark/` | Benchmark pipeline: cohort sampling, training runner, baselines, fairness checks ([README](kt_benchmark/README.md), [full write-up](kt_benchmark/EDNET_KT1_BENCHMARK.md)) | No |
 | `results.py` | Helpers the notebooks share | No |
+| `colab.py`, `make_colab_bundle.py`, [`COLAB.md`](COLAB.md) | Running the notebooks on Google Colab: the shared first-cell setup, the data zips, the steps | Only to run on Colab |
 
 Raw data (`data/`) and course workspaces (`courses/`) are not in the
 repository.
@@ -130,9 +131,13 @@ From the repository root, with the `.venv-kt` environment:
 .venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/notebooks/06_real_learners_ednet_kt3.ipynb
 ```
 
-Notebooks reuse saved outputs unless `RERUN = True` is set in their first
-cell. Notebook 03 trains only when `DRY_RUN = False`; on Colab, build the
-bundle with `kt_benchmark/make_colab_bundle.py`, upload it to Drive and open
-03 on a GPU runtime (the first cell explains the steps). Notebooks 01–04 and A1
-also copy their figures and LaTeX tables into the report folder when it
-exists; tables edited by hand there are never overwritten.
+Notebooks 05–07 have a switch in their first cell: `RUN = "saved"` shows the
+stored results, `"recompute"` recomputes every number on CPU from the saved
+data and model predictions (no training), `"retrain"` trains again (GPU).
+Notebook 03 trains only when `DRY_RUN = False`. Notebooks 01–04 and A1 also
+copy their figures and LaTeX tables into the report folder when it exists;
+tables edited by hand there are never overwritten.
+
+**On Google Colab:** every notebook has an *Open in Colab* badge. Its first
+cell clones this repository and unpacks the experiment's data zip from Google
+Drive; nothing is retrained. Setup: [COLAB.md](COLAB.md).

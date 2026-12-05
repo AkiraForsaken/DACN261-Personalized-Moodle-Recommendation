@@ -14,6 +14,8 @@ import json
 import shlex
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pandas as pd
@@ -36,8 +38,13 @@ ESTIMATOR_NAMES = {
 
 
 def run(*args, check=True):
-    """Run a repository command with the KT environment's Python; print it first."""
-    command = [str(PY_KT), *map(str, args)]
+    """Run a repository command with the KT environment's Python; print it first.
+
+    Where that environment does not exist (Google Colab), the notebook's own
+    Python runs the command.
+    """
+    python = PY_KT if PY_KT.is_file() else Path(sys.executable)
+    command = [str(python), *map(str, args)]
     print("$", " ".join(shlex.quote(c) for c in [".venv-kt/bin/python", *map(str, args)]), flush=True)
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0 and check:
@@ -94,6 +101,68 @@ def export_replay(evaluation_dir, target_dir):
     manifest = read_json(evaluation_dir / "manifest.json")
     manifest.pop("data_dir", None)
     write_json(target_dir / "replay_manifest.json", manifest)
+
+
+def rescore_gate(workspace):
+    """Recompute the promotion gate of a trained course without training (CPU).
+
+    Uses what training left in ``<workspace>/kt/``: the learner split, the
+    sequences and the deep model's saved test and validation predictions. Fits
+    BKT and the cross-fitted logistic baseline again, rescores default BKT,
+    redoes the paired learner bootstrap and the temperature, and applies the
+    promotion rule. The workspace is not changed (fitted BKT parameters are
+    written to a temporary folder). Returns the same fields as ``export_gate``.
+    """
+    from knowledge_engine import config, phase
+    from knowledge_tracing.kt_common import (
+        dataset_artifacts_dir,
+        load_data_config,
+        selected_model_path,
+        use_course_kt_dir,
+    )
+
+    kt_dir = Path(workspace) / "kt"
+    with use_course_kt_dir(kt_dir), tempfile.TemporaryDirectory() as scratch:
+        selection = read_json(selected_model_path(config.DEEP_DATASET_NAME))
+        gate = phase.run_gate(
+            load_data_config(config.DEEP_DATASET_NAME),
+            dataset_artifacts_dir(config.DEEP_DATASET_NAME),
+            selection,
+            scratch,
+        )
+    promoted, reason = phase.decide_promotion(gate["differences"])
+    if promoted:
+        estimator = phase.DEEP_MODEL
+    elif gate["auc"]["bkt_fitted"] >= gate["auc"]["bkt_default"]:
+        estimator = "bkt_fitted"
+    else:
+        estimator = "bkt_item_level"
+    return {
+        "estimator_in_charge": ESTIMATOR_NAMES.get(estimator, estimator),
+        "reason": reason,
+        "auc": gate["auc"],
+        "auc_ci_95": gate["auc_ci_95"],
+        "differences": gate["differences"],
+        "ece": gate["ece"],
+        "calibration": gate["calibration"],
+        "bootstrap": gate["bootstrap"],
+    }
+
+
+def compare_gates(saved, recomputed):
+    """Saved and recomputed gate numbers side by side, with the largest gap."""
+    rows = []
+    for name, auc in saved["auc"].items():
+        rows.append({"number": f"AUC {name}", "saved": auc, "recomputed": recomputed["auc"].get(name)})
+    for name, d in saved["differences"].items():
+        rows.append({"number": f"{name} (difference)", "saved": d["difference"],
+                     "recomputed": recomputed["differences"][name]["difference"]})
+        for i, bound in enumerate(("lower", "upper")):
+            rows.append({"number": f"{name} (95% CI {bound})", "saved": d["ci_95"][i],
+                         "recomputed": recomputed["differences"][name]["ci_95"][i]})
+    table = pd.DataFrame(rows)
+    table["gap"] = (table["recomputed"] - table["saved"]).abs()
+    return table
 
 
 def gate_table(gate):
