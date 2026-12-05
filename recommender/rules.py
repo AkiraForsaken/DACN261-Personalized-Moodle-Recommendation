@@ -8,8 +8,12 @@ Remediation (rests on the learner's own graded answers)
 
     revise_before_retry  a quiz is currently failed, and the lesson of one of
                          its weak KCs has not been read since the last attempt
+    practice_before_retry a check quiz is currently failed and its weak KC has a
+                         practice quiz not attempted since the failed attempt:
+                         right after the KC's lesson (layout kc)
     retry_quiz           a quiz is currently failed: queued right after its
-                         revise/prerequisite lessons (shown once they are read)
+                         revise/prerequisite lessons and practice (shown once
+                         they are done)
     revisit_prerequisite the quiz was failed again although the learner read
                          a weak KC's lesson between the two attempts: go back
                          to KCs of the same dimension in earlier units that
@@ -28,6 +32,18 @@ Remediation (rests on the learner's own graded answers)
     first forward item says the learner may move on (``stuck_quiz_module_id``,
     shown to the teacher). Passing another check quiz afterwards releases it
     for one more retry.
+
+Placement (layout kc: one placement quiz per unit)
+
+    take_placement       the unit's placement quiz, not yet attempted: in course
+                         order it comes before the unit's lessons, and nothing
+                         of the unit (or after it) is offered until it is taken,
+                         because Moodle keeps the unit closed until then
+    skip_to_check        a KC with every placement answer right (level
+                         "proficient"): its lesson and practice quiz leave
+                         course order and its check quiz is offered directly;
+                         after a pass, challenge_strong_kc can offer the
+                         harder quiz
 
 Forward (the learner's way through the course)
 
@@ -67,13 +83,16 @@ lessons on that basis would be neither explainable nor useful.
 from dataclasses import dataclass, field
 
 from . import config, schemas
-from .course import QUIZ_CHALLENGE, QUIZ_CHECKIN
+from .course import QUIZ_CHALLENGE, QUIZ_CHECKIN, QUIZ_PLACEMENT
 
 EVIDENCE_CONCERN = "evidence_based_concern"
 PREDICTION_CONCERN = "prediction_based_concern"
 STATUS_FAILED = "failed"
 # Priority suffix that places a failed quiz's retry after its own lessons.
 _AFTER_LESSONS = 1_000
+# Suffix that places a weak KC's practice right after its lesson and before
+# any earlier-unit lesson (those take suffixes 1, 2, ...).
+_AFTER_LESSON = 0.5
 
 
 @dataclass
@@ -108,6 +127,30 @@ def _read_since(learner, lesson_module, since):
     if lesson is None or lesson.last_viewed is None:
         return False
     return since is None or lesson.last_viewed > since
+
+
+def _practised_since(learner, practice_module, since):
+    state = learner.activities.get(practice_module)
+    return (
+        state is not None
+        and state.last_attempt is not None
+        and since is not None
+        and state.last_attempt > since
+    )
+
+
+def _practice_before_retry(learner, course, quiz_module, weak, since):
+    """The practice quizzes of a failed check's weak KCs not attempted since
+    ``since``, weakest first: ``[(kc_id, practice module)]``."""
+    picks = []
+    for kc_id, _state in weak:
+        practice = course.practice_of_kc.get(kc_id)
+        if practice is None or practice == quiz_module:
+            continue
+        if since is not None and _practised_since(learner, practice, since):
+            continue
+        picks.append((kc_id, practice))
+    return picks
 
 
 def _sequence(course, module_id):
@@ -374,6 +417,26 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
                     evidence={**_kc_evidence(kc_id, state), **quiz_evidence},
                 )
             )
+        lesson_priority = {c.kc_id: c.priority for c in pending}
+        practice_pending = 0
+        for kc_id, practice in _practice_before_retry(
+            learner, course, quiz_module, weak, quiz.last_attempt
+        ):
+            state = learner.kcs.get(kc_id)
+            accuracy = state.observed_accuracy if state and state.observed_accuracy is not None else 0.0
+            base = lesson_priority.get(kc_id, (0, accuracy, _sequence(course, practice)))
+            pending.append(
+                Candidate(
+                    module_id=practice,
+                    reason_code=schemas.PRACTICE_BEFORE_RETRY,
+                    kc_id=kc_id,
+                    # Right after the KC's lesson (or where it would be).
+                    priority=base + (_AFTER_LESSON,),
+                    evidence={**(_kc_evidence(kc_id, state) if state else {"kc_id": kc_id}),
+                              **quiz_evidence},
+                )
+            )
+            practice_pending += 1
         retry_priority = (0, quiz.best_score or 0.0, _sequence(course, quiz_module))
         if _failed_after_revising(learner, course, quiz_module, weak):
             # Revising did not help: also go back to earlier units. Placed
@@ -407,7 +470,8 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
                 evidence={
                     **quiz_evidence,
                     **(
-                        {"lessons_pending": len(pending)}
+                        {"lessons_pending": len(pending) - practice_pending,
+                         "practice_pending": practice_pending}
                         if pending
                         else {"revised_kcs": [kc_id for kc_id, _ in weak]}
                     ),
@@ -455,9 +519,13 @@ def _open_activities(learner, course):
 
     Skipped: activities already done; failed quizzes (remediation handles
     them); a lesson or practice quiz whose KC's check quiz is already passed,
-    because its purpose is met and it would not be "next"; a unit's check-in
-    once the learner has attempted a check of that unit (it diagnoses before
-    teaching); and challenge quizzes (only ``challenge_strong_kc`` offers them).
+    because its purpose is met and it would not be "next"; the lesson and
+    practice quiz of a KC the learner placed out of (``skip_to_check``) until
+    its check is attempted; a unit's check-in once the learner has attempted a
+    check of that unit (it diagnoses before teaching); and challenge quizzes
+    (only ``challenge_strong_kc`` offers them). A unit placement quiz not yet
+    attempted is yielded and ends the list: the rest of that unit is closed in
+    Moodle until it is taken, and later units come after it.
     """
     attempted_sections = {
         course.by_module[module_id].section
@@ -472,6 +540,11 @@ def _open_activities(learner, course):
         role = course.quiz_role(activity.module_id)
         if role == QUIZ_CHALLENGE:
             continue
+        if role == QUIZ_PLACEMENT:
+            if state is not None and state.attempt_count:
+                continue
+            yield activity
+            return
         if role == QUIZ_CHECKIN and activity.section in attempted_sections:
             continue
         kc_id = course.kc_of_lesson.get(activity.module_id) or practice_kc.get(activity.module_id)
@@ -479,7 +552,27 @@ def _open_activities(learner, course):
             quiz_module = course.quiz_of_kc.get(kc_id)
             if quiz_module is not None and learner.is_done(quiz_module):
                 continue
+            if placed_out(learner, course, kc_id):
+                continue
         yield activity
+
+
+def placed_out(learner, course, kc_id):
+    """Did the learner place out of ``kc_id``, with its check not yet attempted?
+
+    True when every placement answer on the KC was right (level
+    ``config.PLACEMENT_SKIP_LEVEL``) and the KC's check quiz has no attempt
+    yet: lesson and practice are then skipped and the check is offered
+    directly. After a failed check the normal remediation takes over.
+    """
+    result = learner.placement.get(kc_id)
+    if result is None or result["level"] != config.PLACEMENT_SKIP_LEVEL:
+        return False
+    check = course.quiz_of_kc.get(kc_id)
+    if check is None:
+        return False
+    state = learner.activity(check)
+    return state is None or not state.attempt_count
 
 
 def challenge_candidates(learner, course, max_challenge=config.MAX_CHALLENGE):
@@ -546,6 +639,7 @@ def forward_candidates(learner, course, max_prepare):
     prepare_kcs = {kc_id for _, kc_id in predicted[:max_prepare]}
 
     nothing_done = not learner.activities
+    kc_of_check = {module_id: kc for kc, module_id in course.quiz_of_kc.items()}
     candidates = []
     for position, activity in enumerate(open_activities):
         kc_id = course.kc_of_lesson.get(activity.module_id)
@@ -563,13 +657,48 @@ def forward_candidates(learner, course, max_prepare):
                 )
             )
             continue
+        if course.quiz_role(activity.module_id) == QUIZ_PLACEMENT:
+            candidates.append(
+                Candidate(
+                    module_id=activity.module_id,
+                    reason_code=schemas.TAKE_PLACEMENT,
+                    evidence={
+                        "position_in_course": activity.sequence,
+                        "placement_kcs": len(course.kcs_of_quiz.get(activity.module_id, [])),
+                    },
+                )
+            )
+            continue
+        check_kc = kc_of_check.get(activity.module_id)
+        if check_kc is not None and placed_out(learner, course, check_kc):
+            result = learner.placement[check_kc]
+            candidates.append(
+                Candidate(
+                    module_id=activity.module_id,
+                    reason_code=schemas.SKIP_TO_CHECK,
+                    kc_id=check_kc,
+                    evidence={
+                        "placement_answers": result["answered"],
+                        "placement_correct": result["correct"],
+                        "placement_module_id": result["placement_module_id"],
+                        "position_in_course": activity.sequence,
+                    },
+                )
+            )
+            continue
         first_ever = nothing_done and position == 0
+        evidence = {"position_in_course": activity.sequence}
+        result = learner.placement.get(kc_id) if kc_id is not None else None
+        if result is not None:
+            evidence.update(
+                placement_answers=result["answered"], placement_correct=result["correct"]
+            )
         candidates.append(
             Candidate(
                 module_id=activity.module_id,
                 reason_code=schemas.START_COURSE if first_ever else schemas.CONTINUE_COURSE,
                 kc_id=kc_id,
-                evidence={"position_in_course": activity.sequence},
+                evidence=evidence,
             )
         )
     challenges = challenge_candidates(learner, course)
@@ -674,7 +803,24 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
                     trigger_module_id=quiz_module,
                 )
             )
-        branch = lessons[:1] + prerequisites + lessons[1:]
+        practices = [
+            Candidate(
+                module_id=practice,
+                reason_code=schemas.PRACTICE_BEFORE_RETRY,
+                kc_id=kc_id,
+                evidence={
+                    **(_kc_evidence(kc_id, learner.kcs[kc_id]) if kc_id in learner.kcs
+                       else {"kc_id": kc_id}),
+                    **base,
+                },
+                trigger_module_id=quiz_module,
+            )
+            for kc_id, practice in _practice_before_retry(
+                learner, course, quiz_module, [(kc, None) for kc in revise], since=None
+            )
+        ]
+        # Lesson, then its practice, then earlier units, then the rest.
+        branch = lessons[:1] + practices[:1] + prerequisites + lessons[1:] + practices[1:]
         if not at_cap_next:
             branch.append(
                 Candidate(

@@ -85,10 +85,10 @@ during the run is newer than the export.
   question category stays the question's KC.
 - A quiz's KCs include its **random slots**: each slot's category filter
   (`question_set_references.filtercondition`) names one KC category, so a
-  practice or check-in quiz maps to its KCs before anyone attempts it. For a
+  practice or placement quiz maps to its KCs before anyone attempts it. For a
   random (KC, quiz) pair, `question_count` is the number of slots.
 - A quiz's **role** is the prefix of its course-module ID number (`CHECK-`,
-  `PRACTICE-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`), the third authoring
+  `PRACTICE-`, `PLACEMENT-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`), the third authoring
   convention. A quiz without a known prefix is a check quiz, so a course
   without roles needs no change. Difficulty, item set and CEFR level are question tags
   (`ml-difficulty-N`, `ml-check`/`ml-pool`, `ml-cefr-xx`) and only feed

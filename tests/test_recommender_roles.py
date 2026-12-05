@@ -175,11 +175,16 @@ def test_below_the_cap_a_failed_check_is_revised_and_retried():
     learner = _learner(activities={CHECK_C: _failed(100, 200)}, kcs=WEAK_C)
     assert failed_streak(learner, CHECK_C) == 2 and stuck_quizzes(learner, _course()) == {}
     codes = _codes(remediation_candidates(learner, _course(), 0.6))
-    assert codes == [(LESSON_C, schemas.REVISE_BEFORE_RETRY), (CHECK_C, schemas.RETRY_QUIZ)]
+    assert codes == [
+        (LESSON_C, schemas.REVISE_BEFORE_RETRY),
+        (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY),
+        (CHECK_C, schemas.RETRY_QUIZ),
+    ]
     # Failing once more reaches the cap, so its precomputed branch has no retry.
     branch = [(c.module_id, c.reason_code) for c in contingency_candidates(learner, _course(), 0.6)
               if c.trigger_module_id == CHECK_C]
     assert (CHECK_C, schemas.RETRY_QUIZ) not in branch and branch[0] == (LESSON_C, schemas.REVISE_BEFORE_RETRY)
+    assert branch[1] == (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY)
 
 
 def test_at_the_cap_the_learner_is_sent_back_once_then_moves_on():
@@ -298,3 +303,21 @@ def test_generated_rows_with_cap_and_challenge_meet_the_contract():
     assert not ((stuck_rows["course_module_id"] == CHECK_C) & stuck_rows["trigger_cmid"].isna()).any()
     assert any("stuck_quiz_module_id" in json.loads(e) for e in stuck_rows["evidence"])
     assert summarize(frame, inputs)["learners_at_retry_cap"] == 1
+
+
+def test_a_failed_check_sends_the_learner_to_the_lesson_then_the_practice_then_the_retry():
+    """Practice already attempted after the failure is not offered again; the
+    retry sentence names what is still to do."""
+    from recommender.reasons import reason_text
+    learner = _learner(activities={CHECK_C: _failed(200)}, kcs=WEAK_C)
+    rows = sorted(remediation_candidates(learner, _course(), 0.6), key=lambda c: c.priority)
+    assert [(c.module_id, c.reason_code) for c in rows] == [
+        (LESSON_C, schemas.REVISE_BEFORE_RETRY),
+        (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY),
+        (CHECK_C, schemas.RETRY_QUIZ),
+    ]
+    assert "Practise it in this short quiz" in reason_text(rows[1], _course())
+    assert "reread the lesson and done the practice above" in reason_text(rows[2], _course())
+    learner.activities[PRACTICE_C] = ActivityState("completed", last_attempt=300.0, attempt_count=1)
+    codes = _codes(remediation_candidates(learner, _course(), 0.6))
+    assert (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY) not in codes

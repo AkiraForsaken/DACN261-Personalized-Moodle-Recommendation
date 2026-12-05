@@ -69,8 +69,8 @@ defines its KCs with Moodle's own authoring tools, which the collector reads:
   lesson. A course that does not use competencies may give the activity the
   `kc_id` as its course-module ID number instead;
 - a **quiz's role** is the prefix of its course-module ID number (`CHECK-`,
-  `PRACTICE-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`); a quiz without one is a
-  check quiz;
+  `PRACTICE-`, `PLACEMENT-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`); a quiz
+  without one is a check quiz;
 - optional **question tags** (`ml-difficulty-N`, `ml-cefr-xx`,
   `ml-check`/`ml-pool`) carry authored difficulty and level.
 
@@ -80,7 +80,7 @@ activity = one KC**:
 
 | Per unit | Per KC | At the end |
 | --- | --- | --- |
-| a **check-in** before teaching (one question per KC) and, from the second unit, a **review** of earlier KCs | a **lesson**, a **practice** quiz (random questions, no pass mark) and a **check** quiz on that KC alone | a **challenge** quiz per KC (hard questions) |
+| a mandatory **placement** before teaching (a medium and a hard question per KC; a KC answered right twice skips its lesson and practice and goes to its check) and, from the second unit, a **review** of earlier KCs | a **lesson**, a **practice** quiz (random questions, no pass mark) and a **check** quiz on that KC alone | a **challenge** quiz per KC (hard questions) |
 
 In this design a failed check points at exactly one KC, so "revise what?"
 has a direct answer. Knowledge estimation works per question in any layout,
@@ -106,8 +106,9 @@ Details: [learner_model/docs/mapping_documentation.md](learner_model/docs/mappin
    probabilities are then rescaled (temperature scaling).
 
 A trained model, and fitted parameters, score only the learner population and
-the question mapping they were trained on; everyone else gets default BKT. A
-placement before the first activity is future work.
+the question mapping they were trained on; everyone else gets default BKT. The
+unit placement quizzes give every learner evidence on a unit's KCs before
+its first lesson.
 [knowledge_engine/README.md](knowledge_engine/README.md)
 
 The choice of AKT is justified separately, by a benchmark of five deep models
@@ -168,10 +169,10 @@ Each experiment is an executed notebook whose saved outputs show every result
 
 | Question | How it is answered | Notebook |
 | --- | --- | --- |
-| Do the recommendations reach real learners' weak skills, were those skills really weak, and how do the rules compare with five simpler recommenders? | Offline replay on 1,000 real learners of EdNet-KT3, converted into the files of a course export, against course order, popularity, random, content-based and item-based collaborative filtering; 95 % intervals over learners | [experiments/ednet_kt3](experiments/ednet_kt3/ednet_kt3_evaluation.ipynb) |
-| Which knowledge model should a course use? | The promotion gate on the same real learners and on the reference course | same, and [experiments/reference_course](experiments/reference_course/reference_course_evaluation.ipynb) |
-| Does the whole system work inside Moodle, with every rule? | A reference Moodle course with simulated learners whose attempts are stored by Moodle itself: full pipeline, gate, replay, import and refresh | [experiments/reference_course](experiments/reference_course/reference_course_evaluation.ipynb), `moodle_setup/` |
-| Which knowledge-tracing model to build on, and how many learners does it need? | Five deep models against BKT and logistic baselines on EdNet-KT1 cohorts of 300 to 20,000 learners and a synthetic English log, with fairness checks | [experiments/kt_benchmark/notebooks](experiments/kt_benchmark/notebooks/) |
+| Do the recommendations reach real learners' weak skills, were those skills really weak, and how do the rules compare with five simpler recommenders? | Offline replay on 1,000 real learners of EdNet-KT3, converted into the files of a course export, against course order, popularity, random, content-based and item-based collaborative filtering; 95 % intervals over learners | [06_real_learners_ednet_kt3](experiments/notebooks/06_real_learners_ednet_kt3.ipynb) |
+| Which knowledge model should a course use? | The promotion gate on the same real learners and on the reference course | same, and [07_reference_course](experiments/notebooks/07_reference_course.ipynb) |
+| Does the whole system work inside Moodle, with every rule? | A reference Moodle course with simulated learners whose attempts are stored by Moodle itself: full pipeline, gate, replay, import and refresh | [07_reference_course](experiments/notebooks/07_reference_course.ipynb), `moodle_setup/` |
+| Which knowledge-tracing model to build on, and how many learners does it need? | Five deep models against BKT and logistic baselines on EdNet-KT1 cohorts of 300 to 20,000 learners and a synthetic English log, with fairness checks | [01–05](experiments/notebooks/), appendix A1 |
 
 **Limits of the evidence.** Nobody has yet followed these recommendations, so
 the replay measures whether weak skills are reached and were really weak, and

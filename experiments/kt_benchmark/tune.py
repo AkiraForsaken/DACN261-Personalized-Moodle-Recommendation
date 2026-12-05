@@ -2,10 +2,8 @@
 """
 Small random hyperparameter search, selected by VALIDATION AUC only.
 
-This is the search of the English benchmark notebook (02, "small random
-hyperparameter search"), moved into a module so DKVMN and SAINT get exactly the
-same treatment as DKT, SAKT and AKT had: 8 trials per model, trial 0 = the
-default configuration, sampling with random.Random(0), seed 42, the test fold
+The same search is applied to all five models (DKT, SAKT, AKT, DKVMN,
+SAINT): 8 trials per model, trial 0 = the default configuration, sampling with random.Random(0), seed 42, the test fold
 never loaded.
 
 The search is REPORTED, not used to change the main comparison. The curated
@@ -44,7 +42,7 @@ N_TRIALS = 8
 SEARCH_SEED = 0
 TRIAL_SEED = 42
 
-# DKT/SAKT/AKT: the spaces of notebook 02, unchanged. DKVMN/SAINT: their main
+# DKT/SAKT/AKT: their search spaces. DKVMN/SAINT: their main
 # architecture knobs, the same training grid as DKT/SAKT.
 TRAIN_GRID = {
     "learning_rate": [2e-3, 1e-3, 5e-4],
@@ -100,7 +98,7 @@ SEARCH_SPACE = {
 
 
 def sample_trials(model_name: str, n_trials: int, rng: random.Random) -> list:
-    """Trial 0 = defaults; then distinct random overrides (notebook 02 logic)."""
+    """Trial 0 = defaults; then distinct random overrides."""
     space = SEARCH_SPACE[model_name]
     seen = {json.dumps([{}, {}])}
     trials = [({}, {})]

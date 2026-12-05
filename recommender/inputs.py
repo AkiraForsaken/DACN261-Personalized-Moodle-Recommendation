@@ -7,6 +7,7 @@ Learner state comes from the learner-model build (``--profile-dir``):
     weak_areas.csv              concern status per KC and its basis
     learner_activity_state.csv  failed/passed quizzes, lesson views and their times
     learner_quiz_attempts.csv   every finished quiz attempt (time, passed)
+    learner_placement.csv       placement result per KC (optional; layout kc)
     build_manifest.json         cutoff, mapping version, thresholds, input hashes
 
 Course structure comes from the collector export (``--data-dir``):
@@ -98,6 +99,9 @@ class LearnerState:
     phase: int | None = None  # estimator phase of the knowledge component
     activities: dict = field(default_factory=dict)  # module_id -> ActivityState
     kcs: dict = field(default_factory=dict)  # kc_id -> KCState
+    # Placement result per KC (learner_placement.csv): kc_id -> dict with
+    # answered, correct, level, placement_module_id. Empty if none.
+    placement: dict = field(default_factory=dict)
 
     def activity(self, module_id):
         return self.activities.get(module_id)
@@ -251,6 +255,7 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
     weak_areas = _read(profile_dir / "weak_areas.csv", dtype={**text, "entity_id": "string"})
     activity_state = _read(profile_dir / "learner_activity_state.csv", dtype=text)
     quiz_attempts = _read(profile_dir / "learner_quiz_attempts.csv", dtype=text)
+    placement = _read(profile_dir / "learner_placement.csv", dtype=text)
     if profiles.empty:
         raise ValueError(f"{profile_dir / 'learner_profile.csv'} holds no learner")
 
@@ -300,6 +305,18 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
 
     _attach_history(learners, quiz_attempts, data_dir, manifest.get("as_of"))
 
+    if not placement.empty:
+        for row in placement.itertuples(index=False):
+            learner = learners.get(str(row.learner_id))
+            if learner is None:
+                continue
+            learner.placement[str(row.kc_id)] = {
+                "answered": int(row.answered),
+                "correct": int(row.correct),
+                "level": str(row.placement_level),
+                "placement_module_id": int(row.placement_module_id),
+            }
+
     concerns = {}
     if not weak_areas.empty:
         kc_rows = (
@@ -339,6 +356,7 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
             "weak_areas": profile_dir / "weak_areas.csv",
             "learner_activity_state": profile_dir / "learner_activity_state.csv",
             "learner_quiz_attempts": profile_dir / "learner_quiz_attempts.csv",
+            "learner_placement": profile_dir / "learner_placement.csv",
             "learning_events": data_dir / "learning_events.csv",
             "activity_catalog": catalog_path,
             "kc_activity_map": data_dir / STRUCTURE_FILES["kc_activity_map"],

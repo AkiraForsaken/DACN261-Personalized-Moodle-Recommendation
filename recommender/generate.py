@@ -38,17 +38,25 @@ POLICIES = (
 PERSONALISED_BASES = (schemas.BASIS_EVIDENCE, schemas.BASIS_PREDICTION)
 
 
-def reference_time(inputs):
+def reference_time(inputs, population=None):
     """Unix seconds the list is made for.
 
     The build's as-of cutoff when there is one (the replay); otherwise the
-    latest activity of any learner in the export, which in a live course is
-    close to now and in a backdated simulated course is that course's "now".
-    Cached on the inputs.
+    latest activity of any learner of the same population (real or
+    simulated) in the export. In a live course that is close to now; in a
+    backdated simulated cohort it is that cohort's "now", so a real learner
+    working today does not make every simulated learner look away. Cached on
+    the inputs per population.
     """
-    cached = getattr(inputs, "_reference_time", None)
-    if cached is not None:
-        return cached
+    cache = getattr(inputs, "_reference_times", None)
+    if cache is None:
+        cache = {}
+        try:
+            inputs._reference_times = cache
+        except AttributeError:
+            pass
+    if population in cache:
+        return cache[population]
     import pandas as pd
 
     value = None
@@ -57,12 +65,13 @@ def reference_time(inputs):
         if not pd.isna(stamp):
             value = stamp.timestamp()
     if value is None:
-        times = [l.last_active for l in inputs.learners.values() if l.last_active is not None]
+        times = [
+            l.last_active
+            for l in inputs.learners.values()
+            if l.last_active is not None and (population is None or l.population == population)
+        ]
         value = max(times) if times else None
-    try:
-        inputs._reference_time = value
-    except AttributeError:
-        pass
+    cache[population] = value
     return value
 
 
@@ -88,7 +97,8 @@ def recommend(
         rank = order_queue if full_queue else select
         chosen = rank(
             remediation_candidates(
-                learner, inputs.course, inputs.low_accuracy, now=reference_time(inputs)
+                learner, inputs.course, inputs.low_accuracy,
+                now=reference_time(inputs, learner.population),
             ),
             forward_candidates(learner, inputs.course, config.MAX_PREPARE),
             top_n,

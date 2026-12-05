@@ -20,6 +20,7 @@ the teacher pages read. No benchmark dataset is an input.
 | behaviour, engagement, history | how often, how long and how regularly does the learner work? | `learner_behavior.csv`, `learner_engagement.csv`, `learner_history.csv` |
 | profile | one summary row per learner: population, estimator stage, component status | `learner_profile.csv` |
 | quiz history | every finished attempt, score and pass mark | `learner_quiz_attempts.csv` |
+| placement | how did the learner do on each KC's placement questions? | `learner_placement.csv` |
 
 Every column is defined in [the data contract](docs/learner_model_data_contract.md)
 and [component definitions](docs/component_definitions.md).
@@ -75,6 +76,19 @@ Skill and dimension summaries carry the number of KCs per level, and
 cutoff (score, pass mark, passed). These feed the teacher's charts. The
 thresholds are configuration (`config.py`), not calibrated: the levels are
 display categories, not mastery.
+
+## Placement
+
+A course with placement quizzes (quiz role `placement`, one per unit in layout
+kc) gets one row per learner and KC in `learner_placement.csv`: the answers
+and correct answers of the learner's first attempt at the unit's placement on
+that KC, the unit (the placement quiz's section) and a `placement_level`:
+`proficient` (at least 2 answers, all right), `partial` (some right) or
+`not_shown` (none right). The same answers are already evidence in the
+knowledge component; this table only regroups them so the recommender can let
+a proficient learner skip a KC's lesson and practice. The levels are routing
+categories over two answers, not mastery estimates. Empty for a course without
+placement quizzes.
 
 ## Not in this package
 

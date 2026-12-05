@@ -230,5 +230,5 @@ courses/
 backups/
 .claude/
 # Experiment exports: local copies of the aggregate tables. The executed
-# notebooks (with their outputs) are the published record.
-experiments/*/results/
+# notebooks in experiments/notebooks/ (with their outputs) are the published record.
+experiments/results/

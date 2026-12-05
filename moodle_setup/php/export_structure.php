@@ -41,7 +41,7 @@ $usecompetencies = !empty($modulekcs);
 // Every question-bank entry of the course's categories with its KC and the
 // tags of its latest version: the candidates of random slots and the labels.
 const ROLE_PREFIXES = ['CHECK' => 'check', 'PRACTICE' => 'practice', 'CHECKIN' => 'checkin',
-    'REVIEW' => 'review', 'CHALLENGE' => 'challenge'];
+    'REVIEW' => 'review', 'CHALLENGE' => 'challenge', 'PLACEMENT' => 'placement'];
 $bankentries = [];   // entry id -> ['category' => id, 'kc_id' => ..., 'tagids' => [], 'tags' => []]
 $rows = $DB->get_recordset_sql(
     "SELECT qbe.id AS entryid, qbe.questioncategoryid AS category, qc.idnumber AS kc_id,
