@@ -12,8 +12,8 @@ it trains.
     kt_benchmark      01-05, A1   EdNet-KT1 cohorts, benchmark runs (data/benchmarks),
                                   the synthetic English log and its prepared files
     real_learners     06          the EdNet-KT3 workspace (courses/ednet/2001)
-    reference_course  07          the reference course workspace (courses/local/12):
-                                  collected data, gate, replay
+    reference_course  07          the frozen reference course (courses/frozen/13, made by
+                                  experiments/freeze_course.py): data, gate, replay, rules
 
 Usage (repository root):
     .venv-kt/bin/python experiments/make_colab_bundle.py                 # all three parts
@@ -56,16 +56,17 @@ PARTS = {
     },
     "real_learners": {
         "notebooks": "06",
-        "include": ["courses/ednet/2001"],
+        "include": ["courses/ednet/2001", "courses/ednet/2005"],
     },
     "reference_course": {
         "notebooks": "07",
         "include": [
-            "courses/local/12/course.json",
-            "courses/local/12/data",
-            "courses/local/12/knowledge",
-            "courses/local/12/kt",
-            "courses/local/12/evaluation",
+            "courses/frozen/13/course.json",
+            "courses/frozen/13/data",
+            "courses/frozen/13/knowledge",
+            "courses/frozen/13/kt",
+            "courses/frozen/13/evaluation",
+            "courses/frozen/13/recommendations",
         ],
     },
 }
