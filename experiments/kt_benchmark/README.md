@@ -37,9 +37,9 @@ their figures and LaTeX tables go to `data/benchmarks/report/`.
 DATASET=ednet_kt1 experiments/kt_benchmark/run_benchmark.sh          # GPU, resumable
 DATASET=english_bench experiments/kt_benchmark/run_benchmark.sh      # the synthetic log, five models
 
-# Colab instead of a local GPU
-.venv-kt/bin/python experiments/kt_benchmark/make_colab_bundle.py   # -> data/colab/ednet_colab_bundle.zip
-#   upload to Drive as MyDrive/ednet_kt1/ednet_colab_bundle.zip, open notebook 03 on a GPU runtime
+# Colab instead of a local machine (see ../COLAB.md)
+.venv-kt/bin/python experiments/make_colab_bundle.py kt_benchmark   # -> data/colab/kt_benchmark.zip
+#   upload to Drive as MyDrive/DACN261/kt_benchmark.zip, open a notebook with its Colab badge
 
 # Fairness checks, then the tables
 .venv-kt/bin/python experiments/kt_benchmark/fairness.py crossfit

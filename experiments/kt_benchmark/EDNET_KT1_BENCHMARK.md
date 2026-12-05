@@ -82,7 +82,6 @@ Both are in `data/external/ednet/`, which is gitignored. Only the sampled users'
 | `fairness.py` | cross-fitted logistic baseline, AKT without question ids, AKT calibration |
 | `learning_curve.py` | test AUC per cohort size |
 | `run_benchmark.sh`, `run_ednet_benchmark.sh` | every cohort through prepare, pyKT format, training (3 seeds), evaluation, hardening and the learning curve; resumable |
-| `make_colab_bundle.py` | packs code and cohort CSVs into one zip for Colab, with a SHA-256 per file |
 | `tests/test_ednet_adapter.py`, `tests/test_kt_resume_and_predictions.py` | adapter, BKT fit, resume rule, prediction parser |
 
 **Resume.** Rerunning the same command redoes only what is missing: a prepared
@@ -271,8 +270,8 @@ An interval that excludes 0 means the difference is larger than test-learner sam
 # Local GPU (all five models; resumable)
 DATASET=ednet_kt1 experiments/kt_benchmark/run_benchmark.sh
 # ... or notebook 03_kt_benchmark_training.ipynb, locally or on Colab:
-.venv-kt/bin/python experiments/kt_benchmark/make_colab_bundle.py   # -> data/colab/ednet_colab_bundle.zip
-#   upload to Drive as MyDrive/ednet_kt1/ednet_colab_bundle.zip, open notebook 03 on a GPU runtime
+.venv-kt/bin/python experiments/make_colab_bundle.py kt_benchmark   # -> data/colab/kt_benchmark.zip
+#   upload to Drive as MyDrive/DACN261/kt_benchmark.zip, open notebook 03 on a GPU runtime (../COLAB.md)
 
 # Tables, figures and fairness checks (CPU)
 .venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/notebooks/04_kt_benchmark_results.ipynb

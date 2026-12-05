@@ -32,7 +32,7 @@ how the next is set up.
 | 04 | [`04_kt_benchmark_results`](notebooks/04_kt_benchmark_results.ipynb) | Q1: which model predicts best, and from how many learners | EdNet-KT1, 300–20,000 learners | CPU |
 | 05 | [`05_kt_benchmark_fairness`](notebooks/05_kt_benchmark_fairness.ipynb) | Q1: is the comparison fair? (baseline fitting, AKT without question ids, calibration) | EdNet-KT1, 1,000 and 5,000 | CPU |
 | 06 | [`06_real_learners_ednet_kt3`](notebooks/06_real_learners_ednet_kt3.ipynb) | **Q2 and Q3 on real learners (the headline)**: gate, replay against five baselines, forgetting after a break | EdNet-KT3, 1,000 real learners | CPU (GPU only to retrain) |
-| 07 | [`07_reference_course`](notebooks/07_reference_course.ipynb) | Q2 and Q3 inside Moodle, where every rule can fire | Reference Moodle course, 300 simulated learners | CPU |
+| 07 | [`07_reference_course`](notebooks/07_reference_course.ipynb) | Q2 and Q3 inside Moodle, where every rule can fire; which rules fire | Reference Moodle course (frozen copy), 300 simulated learners | CPU (GPU only to retrain) |
 | A1 | [`A1_synthetic_english_log`](notebooks/A1_synthetic_english_log.ipynb) | Appendix: the same five models on a generated log; hyperparameter search | 1,200 generated learners | CPU |
 
 Notebooks 01–05 and 06–07 are independent: you can read 06 first.
@@ -67,6 +67,9 @@ Notebooks 01–05 and 06–07 are independent: you can read 06 first.
   system runs on them.
 - **Gate.** Train AKT and fit BKT on 70 % of the learners. Score all four
   predictors on the same 200 held-out learners and apply the promotion rule.
+  The same gate, unchanged, also runs on 5,000 learners (same conversion and
+  seed; the 1,000 are a subset; workspace `courses/ednet/2005`) as a positive
+  control: does it promote a deep model when there are enough learners?
 - **Replay.** At 6 past moments (cutoffs), rebuild knowledge states, profiles
   and lists from what happened before that moment only. Compare each policy's
   top 5 with the next 7 days. Policies: the rules, the rules without the
@@ -82,11 +85,21 @@ Notebooks 01–05 and 06–07 are independent: you can read 06 first.
 
 ### Reference course (07)
 
-The reference Moodle course, with 300 simulated learners whose attempts Moodle
-itself stored, goes through the same gate and replay. It is the only place
-where the check-quiz rules can fire (retry, retry cap, prerequisites,
-challenge). Its numbers describe the simulator, so treat it as a **system
-test**, not as evidence about learners.
+The reference Moodle course (a placement quiz per unit; per KC a lesson,
+practice and check quiz; challenge quizzes), with 300 simulated learners whose
+attempts Moodle itself stored, goes through the same gate and replay, plus an
+oracle AUC (the simulator's own answer probabilities) and a count of which
+rules fire in the learners' top five. It is the only place where the placement
+and check-quiz rules can fire (placement, skip to the check, practice before a
+retry, retry cap, prerequisites, challenge). Its numbers describe the
+simulator, so treat it as a **system test**, not as evidence about learners.
+
+The live course workspace changes with every refresh Moodle requests, so the
+experiment reads a **frozen copy** made once after training:
+`python -m experiments.freeze_course --course <id>` copies the collected data
+(simulated learners only, like the gate), the trained models and the decision
+into `courses/frozen/<id>/`, marked `offline_only` so it can never reach
+Moodle.
 
 ## Weak points, and what would make each experiment stronger
 
@@ -99,12 +112,12 @@ Ordered by how much each weak point limits what can be claimed.
 | **"Flagged KCs were weaker later" is partly built in.** A KC is flagged for low past accuracy; low past accuracy predicts low future accuracy (KC difficulty, regression to the mean). | The 0.634 vs 0.693 gap does not show the screening adds information. | Compare within the same KC: later accuracy of learners flagged on it vs learners not flagged on it. Or test whether the flag predicts later errors beyond the KC's and the item's difficulty (a logistic model with those terms). |
 | **Coverage uses the rules' own definition of "weak".** | Rules score well on a target they define. | Define the target from the future: the KCs the learner actually gets wrong in the next 7 days, then measure how many the top 5 reached. |
 | **Most rules are untested on real learners.** EdNet has no check quizzes and its course order is synthetic. | Retry, retry cap, prerequisites and challenge are tested only on simulated learners. | A Moodle course with real learners (Phase 2), or a public dataset with course structure and graded quizzes. |
-| **Simulated learners (07) share the rules' assumptions.** | Results describe the simulator; agreement is partly circular. | Present 07 as a system test: counts of how often each rule fired and whether it fired correctly, not performance. |
+| **Simulated learners (07) share the rules' assumptions.** | Results describe the simulator; agreement is partly circular. | 07 is presented as a system test and counts how often each rule fires; checking that each firing is correct (per persona) would complete it. |
 | **One real dataset of one kind.** EdNet is a mobile TOEIC app with multiple-choice items. | How well the KT ranking carries over to Moodle courses is unknown. | Repeat 04 on a second public dataset supported by pyKT (for example ASSISTments) at matching cohort sizes. |
 | **Deep models untuned on EdNet.** One configuration was used for all cohorts; the search (A1) ran only on the synthetic log. | AKT's tie with the logistic baseline at 1,000 learners could shift with tuning. | A validation-only search for AKT at 1,000 and 2,000 learners (the sizes where the decision changes). |
-| **Small held-out groups.** The gate on EdNet-KT3 uses 200 test learners; the reference course 58. | Intervals are wide; one split. | Repeat the gate over several learner splits and report how often each decision is reached. |
+| **Small held-out groups.** The gate on EdNet-KT3 uses 200 test learners; the reference course 57. | Intervals are wide; one split. | Repeat the gate over several learner splits and report how often each decision is reached. |
 | **The absence effect is an association.** | Learners who return after a long break may differ from others. | Model accuracy within learner and KC, with the item's difficulty, and fit a forgetting half-life. That half-life could then replace the fixed 7 days. |
-| **Data not in the repository.** | An outsider can read every result but cannot rerun 06 or 07 without downloading EdNet or rebuilding the course. | Data-access steps at the top of each notebook (EdNet is public under CC BY-NC 4.0); the reference course can be rebuilt with `moodle_setup`. |
+| **Data not in the repository.** | An outsider can read every result but cannot rerun a notebook without the data. | The data zips for Colab ([COLAB.md](COLAB.md)) could be published as a dataset release (EdNet is CC BY-NC 4.0, so a non-commercial copy with attribution is allowed); the reference course can be rebuilt with `moodle_setup`. |
 
 ## Folder map
 
@@ -118,6 +131,8 @@ Ordered by how much each weak point limits what can be claimed.
 | `course_gate/` | Oracle AUC on a simulated course (the best any model could reach on the simulator's answers) | No |
 | `kt_benchmark/` | Benchmark pipeline: cohort sampling, training runner, baselines, fairness checks ([README](kt_benchmark/README.md), [full write-up](kt_benchmark/EDNET_KT1_BENCHMARK.md)) | No |
 | `results.py` | Helpers the notebooks share | No |
+| `freeze_course.py` | Makes the frozen copy of a Moodle course that notebook 07 reads | No |
+| `colab.py`, `make_colab_bundle.py`, [`COLAB.md`](COLAB.md) | Running the notebooks on Google Colab: the shared first-cell setup, the data zips, the steps | Only to run on Colab |
 
 Raw data (`data/`) and course workspaces (`courses/`) are not in the
 repository.
@@ -130,9 +145,13 @@ From the repository root, with the `.venv-kt` environment:
 .venv-kt/bin/jupyter nbconvert --to notebook --execute --inplace experiments/notebooks/06_real_learners_ednet_kt3.ipynb
 ```
 
-Notebooks reuse saved outputs unless `RERUN = True` is set in their first
-cell. Notebook 03 trains only when `DRY_RUN = False`; on Colab, build the
-bundle with `kt_benchmark/make_colab_bundle.py`, upload it to Drive and open
-03 on a GPU runtime (the first cell explains the steps). Notebooks 01–04 and A1
-also copy their figures and LaTeX tables into the report folder when it
-exists; tables edited by hand there are never overwritten.
+Notebooks 05–07 have a switch in their first cell: `RUN = "saved"` shows the
+stored results, `"recompute"` recomputes every number on CPU from the saved
+data and model predictions (no training), `"retrain"` trains again (GPU).
+Notebook 03 trains only when `DRY_RUN = False`. Notebooks 01–04 and A1 also
+copy their figures and LaTeX tables into the report folder when it exists;
+tables edited by hand there are never overwritten.
+
+**On Google Colab:** every notebook has an *Open in Colab* badge. Its first
+cell clones this repository and unpacks the experiment's data zip from Google
+Drive; nothing is retrained. Setup: [COLAB.md](COLAB.md).
