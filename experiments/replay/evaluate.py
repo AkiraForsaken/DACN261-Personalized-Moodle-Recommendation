@@ -69,6 +69,10 @@ from recommender.inputs import load_inputs
 DAY = 86_400
 ACTIVITY_CATEGORIES = ("content_view", "quiz_attempt")
 CHECKIN_ROLE = "checkin"  # collector quiz_role of a unit's check-in quiz
+# Diagnostic quizzes taken before a unit's teaching: check-ins, and the unit
+# placement quizzes of layout kc. Their answers are counted apart
+# ("checkin_only") in the targeting check.
+DIAGNOSTIC_ROLES = (CHECKIN_ROLE, "placement")
 
 
 def _read(path, **kwargs):
@@ -95,11 +99,12 @@ def load_activity_log(data_dir):
 
 
 def checkin_quiz_ids(data_dir):
-    """Quiz activity ids whose role is check-in (empty for a course without roles)."""
+    """Quiz activity ids of diagnostic quizzes (``DIAGNOSTIC_ROLES``: check-in
+    or placement); empty for a course without roles."""
     catalog = _read(Path(data_dir) / "activity_catalog.csv")
     if catalog.empty or not {"activity_type", "activity_id", "quiz_role"} <= set(catalog.columns):
         return set()
-    rows = catalog[catalog["activity_type"].eq("quiz") & catalog["quiz_role"].eq(CHECKIN_ROLE)]
+    rows = catalog[catalog["activity_type"].eq("quiz") & catalog["quiz_role"].isin(DIAGNOSTIC_ROLES)]
     return set(pd.to_numeric(rows["activity_id"], errors="coerce").dropna().astype(int))
 
 

@@ -5,27 +5,23 @@
 //
 // Creates: the course with one section per unit, one course question bank
 // whose categories are  top > dimension > KC  (KC category ID number = kc_id),
-// the questions, one overview page per unit and one lesson page per KC. The
-// quizzes depend on the spec's layout:
+// the questions, one overview page per unit and one lesson page per KC, and
+// the sections and quizzes of spec.sections and spec.quizzes
+// (moodle_setup/content.py): per unit an overview, a placement quiz, then per
+// KC its lesson, a practice quiz and a check quiz, and from unit 2 a review
+// quiz; a last section holds one challenge quiz per KC. Each quiz's
+// course-module ID number is its role (CHECK-KC001, PRACTICE-..., PLACEMENT-U3,
+// REVIEW-U3, CHALLENGE-...). Every activity of a unit except its overview and
+// placement quiz is restricted until the placement quiz is complete (spec quiz
+// "gates_unit"). Check quizzes hold the KC's fixed check questions and have the
+// pass mark; the others draw random questions from the KC category filtered by
+// tags (ml-pool, and ml-difficulty-3 for challenges), have no pass mark and are
+// complete once graded. Questions carry their tags (item set, difficulty,
+// CEFR). Every lesson and quiz is linked to its KCs' competencies (framework
+// spec.kc_framework_idnumber, competency ID number = kc_id); lessons carry no
+// ID number.
 //
-//   kc         follows spec.sections and spec.quizzes (moodle_setup/content.py):
-//              per unit an overview, a check-in, then per KC its lesson, a
-//              practice quiz and a check quiz, and from unit 2 a review quiz;
-//              a last section holds one challenge quiz per KC. Each quiz's
-//              course-module ID number is its role (CHECK-KC001, PRACTICE-...,
-//              CHECKIN-U3, REVIEW-U3, CHALLENGE-...). Check quizzes hold the
-//              KC's fixed check questions and have the pass mark; the others
-//              draw random questions from the KC category filtered by tags
-//              (ml-pool, and ml-difficulty-3 for challenges), have no pass
-//              mark and are complete once graded. Questions carry their tags
-//              (item set, difficulty, CEFR). Every lesson and quiz is linked to
-//              its KCs' competencies (framework spec.kc_framework_idnumber,
-//              competency ID number = kc_id); lessons carry no ID number.
-//   dimension  one practice quiz per unit and dimension (~3 KCs); the lesson's
-//              course-module ID number = kc_id. No competencies, no tags.
-//              (Course 10.)
-//
-// The category layout and the module competencies (or lesson ID numbers) are
+// The category layout and the module competencies are
 // the conventions the collector reads to derive the KC catalog, the
 // question-to-KC mapping and the KC-to-activity map.
 //
@@ -37,24 +33,23 @@ require(__DIR__ . '/lib.php');
 
 $spec = setup_read_json($argv[1] ?? '');
 $rebuild = in_array('--rebuild', $argv, true);
-$layout = $spec['layout'] ?? 'dimension';
-if (!in_array($layout, ['kc', 'dimension'], true)) {
-    cli_error("Unknown course layout {$layout}.");
+$layout = $spec['layout'] ?? '';
+if ($layout !== 'kc') {
+    cli_error("Unknown course layout '{$layout}': only layout kc is supported.");
 }
-$usecompetencies = $layout === 'kc';
 
 if (empty($CFG->enablecompletion)) {
     cli_error('Completion tracking is switched off for the whole site. Turn on "Enable completion '
         . 'tracking" in Site administration > Advanced features, then run this again.');
 }
-if ($usecompetencies && !\core_tag_tag::is_enabled('core_question', 'question')) {
+if (!\core_tag_tag::is_enabled('core_question', 'question')) {
     cli_error('Tags are switched off for questions. Turn on "Enable tags" in Site administration > '
         . 'Advanced features (and the question tag area), then run this again.');
 }
-if ($usecompetencies && empty($spec['quizzes'])) {
+if (empty($spec['quizzes'])) {
     cli_error('The kc layout needs spec.quizzes and spec.sections; regenerate the spec with moodle_setup.');
 }
-if ($usecompetencies && !\core_competency\api::is_enabled()) {
+if (!\core_competency\api::is_enabled()) {
     cli_error('Competencies are switched off for the whole site. Turn on "Enable competencies" in '
         . 'Site administration > Advanced features, then run this again.');
 }
@@ -86,10 +81,9 @@ $course = create_course((object) [
     'numsections' => count($sectionspecs),
     'startdate' => $startdate,
     'enablecompletion' => 1,
-    'summary' => $usecompetencies
-        ? 'Microlearning for everyday English: each unit starts with a short check-in; every point '
-            . 'has a short lesson, practice questions and a 4-5 question check.'
-        : 'Short practice activities for everyday English: grammar, vocabulary, reading and writing.',
+    'summary' => 'Microlearning for everyday English: each unit starts with a short placement quiz that '
+        . 'shows which points you already know; every point has a short lesson, practice '
+        . 'questions and a 4-5 question check.',
     'summaryformat' => FORMAT_HTML,
 ]);
 course_create_sections_if_missing($course, range(0, count($sectionspecs)));
@@ -108,13 +102,11 @@ cli_writeln("Created course {$course->shortname} (id {$course->id}) with " . cou
 // existing competencies are updated, missing ones created. Dimension
 // competencies are parents, mirroring the question categories.
 $competencyofkc = [];
-if ($usecompetencies) {
-    $competencyofkc = setup_kc_competencies($spec);
-    foreach ($competencyofkc as $competencyid) {
-        \core_competency\api::add_competency_to_course($course->id, $competencyid);
-    }
-    cli_writeln('Linked ' . count($competencyofkc) . " KC competencies (framework {$spec['kc_framework_idnumber']}) to the course.");
+$competencyofkc = setup_kc_competencies($spec);
+foreach ($competencyofkc as $competencyid) {
+    \core_competency\api::add_competency_to_course($course->id, $competencyid);
 }
+cli_writeln('Linked ' . count($competencyofkc) . " KC competencies (framework {$spec['kc_framework_idnumber']}) to the course.");
 
 /**
  * Find or create the KC framework and its competencies; return kc_id => competency id.
@@ -275,233 +267,169 @@ $gradepass = round($quizgrade * (float) $spec['pass_fraction'], 2);
 $lessons = array_column($spec['lessons'], null, 'kc_id');
 $quizcount = $lessoncount = $modulelinks = 0;
 
-/** Create a practice quiz holding the questions of $kcids. */
-$makequiz = function (int $section, string $name, string $intro, array $kcids) use (
-        $course, $generator, $DB, $quizgrade, $gradepass, $questionsbykc) {
+// ---- sections, lessons and role quizzes from the spec -------------------------
+$rolecount = [];
+$randomslotcount = 0;
+$tagcollid = \core_tag_area::get_collection('core_question', 'question');
+$tagids = [];
+$tagid = function (string $name) use (&$tagids, $tagcollid): int {
+    if (!isset($tagids[$name])) {
+        $tag = \core_tag_tag::get_by_name($tagcollid, $name, 'id');
+        if (!$tag) {
+            cli_error("Question tag {$name} does not exist; were the questions tagged?");
+        }
+        $tagids[$name] = (int) $tag->id;
+    }
+    return $tagids[$name];
+};
+$intros = [
+    'checkin' => 'Before the lessons: one question on each point of this unit, so your '
+        . 'recommendations can start from what you already know. One try; it is not a test.',
+    'placement' => 'Before the lessons: two questions on each point of this unit, one of '
+        . 'them harder. One try, it does not count for the course. Points you already know '
+        . 'can go straight to their check; the rest of the unit opens when you finish.',
+    'practice' => 'Practice on this point: a few questions from a larger set, as often as you like. '
+        . 'Any attempt counts as practice.',
+    'check' => 'A short check on this point only. You can try as often as you like; '
+        . "it counts as complete when you reach {$gradepass}/{$quizgrade}.",
+    'review' => 'Review of earlier units: one question on each of a few earlier points. '
+        . 'Try it as often as you like.',
+    'challenge' => 'Harder questions on this point, for when you have passed its check.',
+];
+
+/** Create one quiz of the spec: fixed questions or random pool slots. */
+$makerolequiz = function (int $section, array $q) use (
+        $course, $generator, $DB, $quizgrade, $questionidbyname, $kccategories, $bankcontext,
+        $tagid, $intros, &$randomslotcount) {
+    $passgrade = $q['pass_fraction'] ? round($quizgrade * (float) $q['pass_fraction'], 2) : 0;
     $quiz = $generator->create_module('quiz', [
         'course' => $course->id,
         'section' => $section,
-        'name' => $name,
-        'intro' => $intro,
-        'preferredbehaviour' => 'immediatefeedback',
-        'attempts' => 0,
+        'name' => $q['name'],
+        'idnumber' => $q['idnumber'],
+        'intro' => $intros[$q['role']],
+        'preferredbehaviour' => $q['role'] === 'placement' ? 'deferredfeedback' : 'immediatefeedback',
+        'attempts' => (int) $q['max_attempts'],
         'questionsperpage' => 1,
         'shuffleanswers' => 1,
         'grade' => $quizgrade,
-        'gradepass' => $gradepass,
+        'gradepass' => $passgrade,
         'timeopen' => 0,
         'timeclose' => 0,
         'timelimit' => 0,
         'completion' => COMPLETION_TRACKING_AUTOMATIC,
         'completionusegrade' => 1,
-        'completionpassgrade' => 1,
+        'completionpassgrade' => $passgrade > 0 ? 1 : 0,
     ]);
     $quizrecord = $DB->get_record('quiz', ['id' => $quiz->id], '*', MUST_EXIST);
-    foreach ($kcids as $kcid) {
-        foreach ($questionsbykc[$kcid] as $questionid) {
-            quiz_add_quiz_question($questionid, $quizrecord, 0, 1);
+    foreach ($q['questions'] as $name) {
+        quiz_add_quiz_question($questionidbyname[$name], $quizrecord, 0, 1);
+    }
+    if ($q['slots']) {
+        $structure = \mod_quiz\quiz_settings::create($quiz->id)->get_structure();
+        foreach ($q['slots'] as $index => $slot) {
+            $categoryid = (int) $kccategories[$slot['kc_id']]->id;
+            $structure->add_random_questions($index + 1, 1, [
+                'cat' => "{$categoryid},{$bankcontext->id}",
+                'filter' => [
+                    'category' => [
+                        'jointype' => 1,
+                        'values' => [$categoryid],
+                        'filteroptions' => ['includesubcategories' => false],
+                    ],
+                    // Every listed tag (JOINTYPE_ALL): pool, and hard for challenges.
+                    'qtagids' => [
+                        'jointype' => 2,
+                        'values' => array_map($tagid, $slot['tags']),
+                    ],
+                ],
+            ]);
+            $randomslotcount++;
         }
     }
     \mod_quiz\quiz_settings::create($quiz->id)->get_grade_calculator()->recompute_quiz_sumgrades();
     return $quiz;
 };
 
-foreach ($usecompetencies ? [] : $spec['units'] as $unit) {
-    $unitkcs = array_filter($spec['kcs'], fn($kc) => $kc['unit'] === $unit['number']);
-    $objectives = '';
-    foreach ($spec['dimensions'] as $dimension) {
-        $items = array_filter($unitkcs, fn($kc) => $kc['dimension'] === $dimension);
-        if (!$items) {
-            continue;
-        }
-        $objectives .= '<h4>' . s($dimension) . '</h4><ul>';
-        foreach ($items as $kc) {
-            $objectives .= '<li><strong>' . s($kc['name']) . '</strong>: ' . s($kc['objective']) . '</li>';
-        }
-        $objectives .= '</ul>';
-    }
-    $howitworks = $usecompetencies
-        ? 'Each point has a short lesson, followed by a short check (4-5 questions) on that point only. '
-        : 'Each point has a short lesson, followed by a practice quiz for its skill area. ';
-    $generator->create_module('page', [
-        'course' => $course->id,
-        'section' => $unit['number'],
-        'name' => "Unit {$unit['number']} overview: {$unit['name']}",
-        'intro' => 'What you will practise in this unit.',
-        'content' => '<p>In this unit you will practise:</p>' . $objectives
-            . '<p>' . $howitworks . 'A '
-            . ($usecompetencies ? 'check' : 'practice quiz') . ' counts as complete when you reach '
-            . s((string) $gradepass) . '/' . $quizgrade . '.</p>',
-        'contentformat' => FORMAT_HTML,
-    ] + $viewcompletion);
-
-    foreach ($spec['dimensions'] as $dimension) {
-        $items = array_filter($unitkcs, fn($kc) => $kc['dimension'] === $dimension);
-        if (!$items) {
-            continue;
-        }
-        foreach ($items as $kc) {
+$quizspecs = array_column($spec['quizzes'], null, 'idnumber');
+$gatedcount = 0;
+foreach ($spec['sections'] as $sectionspec) {
+    $number = (int) $sectionspec['number'];
+    $gatecmid = null;
+    $gated = [];   // cmids of the section that wait for its gate quiz
+    foreach ($sectionspec['items'] as $item) {
+        if ($item['type'] === 'overview') {
+            $unitkcs = array_filter($spec['kcs'], fn($kc) => $kc['unit'] === $number);
+            $objectives = '';
+            foreach ($spec['dimensions'] as $dimension) {
+                $items = array_filter($unitkcs, fn($kc) => $kc['dimension'] === $dimension);
+                if (!$items) {
+                    continue;
+                }
+                $objectives .= '<h4>' . s($dimension) . '</h4><ul>';
+                foreach ($items as $kc) {
+                    $objectives .= '<li><strong>' . s($kc['name']) . '</strong> (' . s($kc['cefr'])
+                        . '): ' . s($kc['objective']) . '</li>';
+                }
+                $objectives .= '</ul>';
+            }
+            $generator->create_module('page', [
+                'course' => $course->id,
+                'section' => $number,
+                'name' => "Unit {$number} overview: {$sectionspec['name']}",
+                'intro' => 'What you will practise in this unit.',
+                'content' => '<p>In this unit you will practise:</p>' . $objectives
+                    . '<p>Start with the placement quiz: the rest of the unit opens when you '
+                    . 'finish it, and points you already know can go straight to their check. '
+                    . 'Each point has a short lesson, practice questions and a check, which '
+                    . 'counts as complete when you reach '
+                    . s((string) $gradepass) . '/' . $quizgrade . '.</p>',
+                'contentformat' => FORMAT_HTML,
+            ] + $viewcompletion);
+        } else if ($item['type'] === 'lesson') {
+            $kc = $kcs[$item['kc_id']];
             $lesson = $generator->create_module('page', [
                 'course' => $course->id,
-                'section' => $unit['number'],
+                'section' => $number,
                 'name' => "Lesson: {$kc['name']}",
-                // Layout dimension: the ID number names the KC (collector convention).
-                // Layout kc: the competency does, so the ID number stays empty.
-                'idnumber' => $usecompetencies ? '' : $kc['kc_id'],
+                'idnumber' => '',   // The competency names the KC.
                 'intro' => s($kc['objective']),
                 'content' => $lessons[$kc['kc_id']]['html'],
                 'contentformat' => FORMAT_HTML,
             ] + $viewcompletion);
+            $gated[] = (int) $lesson->cmid;
             $lessoncount++;
-        }
-        $makequiz($unit['number'], "Unit {$unit['number']} {$dimension} practice",
-            "Short {$dimension} practice for {$unit['name']}. You can try as often as you like; "
-            . "it counts as complete when you reach {$gradepass}/{$quizgrade}.",
-            array_column($items, 'kc_id'));
-        $quizcount++;
-    }
-}
-// ---- layout kc: sections, lessons and role quizzes from the spec ---------------
-$rolecount = [];
-$randomslotcount = 0;
-if ($usecompetencies) {
-    $tagcollid = \core_tag_area::get_collection('core_question', 'question');
-    $tagids = [];
-    $tagid = function (string $name) use (&$tagids, $tagcollid): int {
-        if (!isset($tagids[$name])) {
-            $tag = \core_tag_tag::get_by_name($tagcollid, $name, 'id');
-            if (!$tag) {
-                cli_error("Question tag {$name} does not exist; were the questions tagged?");
-            }
-            $tagids[$name] = (int) $tag->id;
-        }
-        return $tagids[$name];
-    };
-    $intros = [
-        'checkin' => 'Before the lessons: one question on each point of this unit, so your '
-            . 'recommendations can start from what you already know. One try; it is not a test.',
-        'practice' => 'Practice on this point: a few questions from a larger set, as often as you like. '
-            . 'Any attempt counts as practice.',
-        'check' => 'A short check on this point only. You can try as often as you like; '
-            . "it counts as complete when you reach {$gradepass}/{$quizgrade}.",
-        'review' => 'Review of earlier units: one question on each of a few earlier points. '
-            . 'Try it as often as you like.',
-        'challenge' => 'Harder questions on this point, for when you have passed its check.',
-    ];
-
-    /** Create one quiz of the spec: fixed questions or random pool slots. */
-    $makerolequiz = function (int $section, array $q) use (
-            $course, $generator, $DB, $quizgrade, $questionidbyname, $kccategories, $bankcontext,
-            $tagid, $intros, &$randomslotcount) {
-        $passgrade = $q['pass_fraction'] ? round($quizgrade * (float) $q['pass_fraction'], 2) : 0;
-        $quiz = $generator->create_module('quiz', [
-            'course' => $course->id,
-            'section' => $section,
-            'name' => $q['name'],
-            'idnumber' => $q['idnumber'],
-            'intro' => $intros[$q['role']],
-            'preferredbehaviour' => 'immediatefeedback',
-            'attempts' => (int) $q['max_attempts'],
-            'questionsperpage' => 1,
-            'shuffleanswers' => 1,
-            'grade' => $quizgrade,
-            'gradepass' => $passgrade,
-            'timeopen' => 0,
-            'timeclose' => 0,
-            'timelimit' => 0,
-            'completion' => COMPLETION_TRACKING_AUTOMATIC,
-            'completionusegrade' => 1,
-            'completionpassgrade' => $passgrade > 0 ? 1 : 0,
-        ]);
-        $quizrecord = $DB->get_record('quiz', ['id' => $quiz->id], '*', MUST_EXIST);
-        foreach ($q['questions'] as $name) {
-            quiz_add_quiz_question($questionidbyname[$name], $quizrecord, 0, 1);
-        }
-        if ($q['slots']) {
-            $structure = \mod_quiz\quiz_settings::create($quiz->id)->get_structure();
-            foreach ($q['slots'] as $index => $slot) {
-                $categoryid = (int) $kccategories[$slot['kc_id']]->id;
-                $structure->add_random_questions($index + 1, 1, [
-                    'cat' => "{$categoryid},{$bankcontext->id}",
-                    'filter' => [
-                        'category' => [
-                            'jointype' => 1,
-                            'values' => [$categoryid],
-                            'filteroptions' => ['includesubcategories' => false],
-                        ],
-                        // Every listed tag (JOINTYPE_ALL): pool, and hard for challenges.
-                        'qtagids' => [
-                            'jointype' => 2,
-                            'values' => array_map($tagid, $slot['tags']),
-                        ],
-                    ],
-                ]);
-                $randomslotcount++;
-            }
-        }
-        \mod_quiz\quiz_settings::create($quiz->id)->get_grade_calculator()->recompute_quiz_sumgrades();
-        return $quiz;
-    };
-
-    $quizspecs = array_column($spec['quizzes'], null, 'idnumber');
-    foreach ($spec['sections'] as $sectionspec) {
-        $number = (int) $sectionspec['number'];
-        foreach ($sectionspec['items'] as $item) {
-            if ($item['type'] === 'overview') {
-                $unitkcs = array_filter($spec['kcs'], fn($kc) => $kc['unit'] === $number);
-                $objectives = '';
-                foreach ($spec['dimensions'] as $dimension) {
-                    $items = array_filter($unitkcs, fn($kc) => $kc['dimension'] === $dimension);
-                    if (!$items) {
-                        continue;
-                    }
-                    $objectives .= '<h4>' . s($dimension) . '</h4><ul>';
-                    foreach ($items as $kc) {
-                        $objectives .= '<li><strong>' . s($kc['name']) . '</strong> (' . s($kc['cefr'])
-                            . '): ' . s($kc['objective']) . '</li>';
-                    }
-                    $objectives .= '</ul>';
-                }
-                $generator->create_module('page', [
-                    'course' => $course->id,
-                    'section' => $number,
-                    'name' => "Unit {$number} overview: {$sectionspec['name']}",
-                    'intro' => 'What you will practise in this unit.',
-                    'content' => '<p>In this unit you will practise:</p>' . $objectives
-                        . '<p>Start with the short check-in. Then each point has a short lesson, '
-                        . 'practice questions and a check, which counts as complete when you reach '
-                        . s((string) $gradepass) . '/' . $quizgrade . '.</p>',
-                    'contentformat' => FORMAT_HTML,
-                ] + $viewcompletion);
-            } else if ($item['type'] === 'lesson') {
-                $kc = $kcs[$item['kc_id']];
-                $lesson = $generator->create_module('page', [
-                    'course' => $course->id,
-                    'section' => $number,
-                    'name' => "Lesson: {$kc['name']}",
-                    'idnumber' => '',   // The competency names the KC.
-                    'intro' => s($kc['objective']),
-                    'content' => $lessons[$kc['kc_id']]['html'],
-                    'contentformat' => FORMAT_HTML,
-                ] + $viewcompletion);
-                $lessoncount++;
-                \core_competency\api::add_competency_to_course_module($lesson->cmid, $competencyofkc[$kc['kc_id']]);
-                $modulelinks++;
+            \core_competency\api::add_competency_to_course_module($lesson->cmid, $competencyofkc[$kc['kc_id']]);
+            $modulelinks++;
+        } else {
+            $q = $quizspecs[$item['idnumber']];
+            $quiz = $makerolequiz($number, $q);
+            if (!empty($q['gates_unit'])) {
+                $gatecmid = (int) $quiz->cmid;
             } else {
-                $q = $quizspecs[$item['idnumber']];
-                $quiz = $makerolequiz($number, $q);
-                $quizcount++;
-                $rolecount[$q['role']] = ($rolecount[$q['role']] ?? 0) + 1;
-                foreach (array_unique($q['kc_ids']) as $kcid) {
-                    \core_competency\api::add_competency_to_course_module($quiz->cmid, $competencyofkc[$kcid]);
-                    $modulelinks++;
-                }
+                $gated[] = (int) $quiz->cmid;
+            }
+            $quizcount++;
+            $rolecount[$q['role']] = ($rolecount[$q['role']] ?? 0) + 1;
+            foreach (array_unique($q['kc_ids']) as $kcid) {
+                \core_competency\api::add_competency_to_course_module($quiz->cmid, $competencyofkc[$kcid]);
+                $modulelinks++;
             }
         }
     }
-    ksort($rolecount);
-    cli_writeln('Quizzes by role: ' . json_encode($rolecount) . "; {$randomslotcount} random slots.");
+    if ($gatecmid !== null) {
+        // Moodle access restriction: available once the gate quiz is complete.
+        $availability = json_encode(['op' => '&', 'showc' => [true],
+            'c' => [['type' => 'completion', 'cm' => $gatecmid, 'e' => COMPLETION_COMPLETE]]]);
+        foreach ($gated as $cmid) {
+            $DB->set_field('course_modules', 'availability', $availability, ['id' => $cmid]);
+            $gatedcount++;
+        }
+    }
 }
+ksort($rolecount);
+cli_writeln("Restricted {$gatedcount} activities until their unit's placement quiz is complete.");
+cli_writeln('Quizzes by role: ' . json_encode($rolecount) . "; {$randomslotcount} random slots.");
 
 // ---- recommendations block ---------------------------------------------------
 // Every rebuild creates a new course, so the student block is added here
@@ -527,7 +455,7 @@ cli_writeln($blockadded
     : 'Block block_microlearning is not installed; no recommendations block was added.');
 cli_writeln("Created {$lessoncount} KC lessons, {$quizcount} quizzes and "
     . count($spec['units']) . ' overview pages, all with completion tracking'
-    . ($usecompetencies ? "; {$modulelinks} activity-competency links." : '.'));
+    . "; {$modulelinks} activity-competency links.");
 
 setup_result([
     'course_id' => (int) $course->id,

@@ -44,8 +44,10 @@ def _contingent_text(code, evidence, course, kc, quiz_name, answers):
     if code == schemas.REVISE_BEFORE_RETRY:
         basis = f" You have answered {answers} on {kc} correctly." if answers else ""
         return f"{did_not_pass}{basis} This lesson covers {kc}, one of its topics: read it again before you retry."
+    if code == schemas.PRACTICE_BEFORE_RETRY:
+        return f"{did_not_pass} Practise {kc} in this short quiz before you retry."
     if code == schemas.RETRY_QUIZ:
-        return f"Once you have reread the lessons, try {quiz_name} again."
+        return f"Once you have reread the lessons and practised, try {quiz_name} again."
     if code == schemas.REVISIT_PREREQUISITE:
         return _prerequisite_text(evidence, course, kc, quiz_name, answers, "again")
     raise ValueError(f"No contingency text for reason code {code!r}")
@@ -93,12 +95,26 @@ def reason_text(candidate, course):
             if best and needed
             else ""
         )
-        if evidence.get("lessons_pending"):
-            lessons = "lesson" if evidence["lessons_pending"] == 1 else "lessons"
-            return f"Once you have reread the {lessons} above, try {quiz_name} again.{score}"
+        lessons, practice = evidence.get("lessons_pending"), evidence.get("practice_pending")
+        if lessons or practice:
+            steps = " and ".join(
+                part
+                for part in (
+                    f"reread the {'lesson' if lessons == 1 else 'lessons'}" if lessons else "",
+                    "done the practice" if practice else "",
+                )
+                if part
+            )
+            return f"Once you have {steps} above, try {quiz_name} again.{score}"
         if evidence.get("revised_kcs"):
             return f"You have reread the lessons for {quiz_name}. Try the quiz again.{score}"
         return f"You have not passed {quiz_name} yet. Try it again.{score}"
+    if code == schemas.PRACTICE_BEFORE_RETRY:
+        basis = f"You answered {answers} on {kc} correctly" if answers else f"{kc} was your weakest point"
+        return (
+            f"You have not passed {quiz_name} yet. {basis}. "
+            "Practise it in this short quiz before you retry."
+        )
     if code == schemas.REVIEW_WEAK_KC:
         return f"You answered {answers} on {kc} correctly. Read this lesson again."
     if code == schemas.PRACTICE_WEAK_KC:
@@ -123,11 +139,31 @@ def reason_text(candidate, course):
             f"Estimate, not based on your answers: {kc} may be difficult for you. "
             f"Read this lesson before you start {quiz_name}."
         )
+    if code == schemas.TAKE_PLACEMENT:
+        topic = activity.topic if activity and activity.topic else "this unit"
+        return (
+            f"Before the lessons of {topic}: a short placement quiz, one try, two "
+            "questions per point. Points you already know can then go straight to "
+            "their check, and the rest of the unit opens when you finish."
+        )
+    if code == schemas.SKIP_TO_CHECK:
+        right = evidence.get("placement_correct")
+        asked = evidence.get("placement_answers")
+        return (
+            f"You answered {right} of {asked} placement questions on {kc} correctly, "
+            "including a harder one. Skip its lesson and practice and go straight to "
+            "this check."
+        )
     if code == schemas.START_COURSE:
         return "Start here: this is the first activity of the course."
     if code == schemas.CONTINUE_COURSE:
         topic = activity.topic if activity else ""
         nxt = f"Next in {topic}." if topic else "Next in the course."
+        if evidence.get("placement_answers") and candidate.kc_id:
+            nxt += (
+                f" In the placement you answered {evidence.get('placement_correct')} of "
+                f"{evidence['placement_answers']} questions on {kc} correctly."
+            )
         stuck = course.by_module.get(evidence.get("stuck_quiz_module_id"))
         if stuck is not None:
             return f"Move on for now; you can come back to {_quoted(stuck.name)} later. {nxt}"

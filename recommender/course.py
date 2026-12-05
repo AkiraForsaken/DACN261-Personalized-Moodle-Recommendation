@@ -4,15 +4,17 @@ Built from two collector exports, with no hand-maintained mapping:
 
     activity_catalog.csv   every course module, in course order (``sequence``),
                            with each quiz's ``quiz_role`` (check, practice,
-                           checkin, review, challenge; missing = check)
+                           checkin, review, challenge, placement; missing =
+                           check)
     kc_activity_map.csv    KC -> lesson (role ``learn``) and KC -> quiz that
                            practises it (role ``practice``)
 
 A KC's quiz (``quiz_of_kc``, the one a failure is retried in and that marks
 the KC as passed) is always a check quiz. Practice and challenge quizzes of a
 KC are kept apart (``practice_of_kc``, ``challenge_of_kc``); check-in and
-review quizzes are reachable only through course order. A course without
-quiz roles has only check quizzes.
+review quizzes are reachable only through course order. A unit's placement
+quiz (``placement_of_section``) is course order too, and the unit's other
+activities wait for it. A course without quiz roles has only check quizzes.
 
 Only activities a learner can be sent to are kept: visible, and tracked for
 completion when the course uses completion tracking (which excludes the forum
@@ -28,6 +30,7 @@ ROLE_PRACTICE = "practice"
 # Quiz roles (collector.collect_activities.quiz_role).
 QUIZ_CHECK, QUIZ_PRACTICE, QUIZ_CHECKIN = "check", "practice", "checkin"
 QUIZ_REVIEW, QUIZ_CHALLENGE = "review", "challenge"
+QUIZ_PLACEMENT = "placement"
 NON_LEARNING_TYPES = {"forum", "qbank", "label"}
 
 
@@ -54,6 +57,7 @@ class CourseGraph:
     practice_of_kc: dict = field(default_factory=dict)  # kc_id -> practice quiz module_id
     challenge_of_kc: dict = field(default_factory=dict)  # kc_id -> challenge quiz module_id
     checkin_of_section: dict = field(default_factory=dict)  # section -> check-in module_id
+    placement_of_section: dict = field(default_factory=dict)  # section -> placement module_id
     kc_of_lesson: dict = field(default_factory=dict)  # lesson module_id -> kc_id
     kc_names: dict = field(default_factory=dict)  # kc_id -> name
     kc_dimension: dict = field(default_factory=dict)  # kc_id -> dimension (grammar, ...)
@@ -215,4 +219,6 @@ def build_course_graph(activity_catalog, kc_activity_map, kc_names=None, kc_dime
     for activity in graph.activities:
         if graph.quiz_role(activity.module_id) == QUIZ_CHECKIN:
             graph.checkin_of_section.setdefault(activity.section, activity.module_id)
+        elif graph.quiz_role(activity.module_id) == QUIZ_PLACEMENT:
+            graph.placement_of_section.setdefault(activity.section, activity.module_id)
     return graph

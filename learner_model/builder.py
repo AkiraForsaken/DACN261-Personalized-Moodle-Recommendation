@@ -55,6 +55,7 @@ from .skills import (
 from .temporal import truncate_frames
 from .knowledge_levels import KNOWLEDGE_LEVELS, LEVEL_WEAK
 from .weak_areas import CONCERN_STATUSES, identify_weak_areas
+from .placement import build_placement
 
 COLLECTOR_FILES = {
     "activity_catalog": "activity_catalog.csv",
@@ -278,6 +279,7 @@ def validate_outputs(outputs, as_of):
             "course_module_id",
             "attempt",
         ],
+        "learner_placement": ["source_population", "learner_id", "placement_module_id", "kc_id"],
     }.items():
         check(
             not _duplicates(outputs[name], keys),
@@ -652,6 +654,11 @@ def build_complete_learner_model(
         events_snapshot, quizzes_snapshot, completions_snapshot, activities
     )
     quiz_history = build_quiz_attempt_history(quizzes_snapshot, activities)
+    placement = build_placement(
+        _read_optional(data_dir / OPTIONAL_INPUT_FILES["question_answer_events"]),
+        activities,
+        as_of_unix=as_of_unix,
+    )
 
     outputs = {
         "learner_kc_state": states,
@@ -662,6 +669,7 @@ def build_complete_learner_model(
         "learner_history": history,
         "learner_activity_state": activity_state,
         "learner_quiz_attempts": quiz_history,
+        "learner_placement": placement,
         "weak_areas": weak_areas,
     }
     outputs = {

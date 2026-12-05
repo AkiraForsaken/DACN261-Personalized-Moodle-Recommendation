@@ -33,6 +33,7 @@ python recommend.py evaluate --course <id>          # offline replay against bas
 | `weak_areas.csv` | learner model | which KCs are a concern, and on what basis |
 | `learner_kc_state.csv` | learner model | answers, observed accuracy, prediction, last answer time |
 | `learner_activity_state.csv` | learner model | failed and passed quizzes, lesson views and their times |
+| `learner_placement.csv` | learner model | placement answers per unit (optional; layout kc) |
 | `learner_profile.csv` | learner model | population, estimator stage |
 | `build_manifest.json` | learner model | cutoff, mapping version, thresholds, input hashes |
 | `activity_catalog.csv`, `kc_activity_map.csv` | collector | course order; KC to lesson and to practice quiz |
@@ -47,13 +48,16 @@ from another export (after a course rebuild every course-module id changes).
 | Reason code | Fires when | Recommends | Basis |
 | --- | --- | --- | --- |
 | `revise_before_retry` | a quiz is currently failed; the lesson of one of its weak KCs was not read since the last attempt | that lesson | evidence |
-| `retry_quiz` | a quiz is failed; queued right after its revise/prerequisite lessons, shown once they are read | the quiz | evidence |
+| `practice_before_retry` | a check quiz is failed and a weak KC's practice quiz has not been attempted since the failed attempt | that practice quiz, right after the KC's lesson (also in the failure branch Moodle shows at once) | evidence |
+| `retry_quiz` | a quiz is failed; queued right after its revise/prerequisite lessons and practice, shown once they are done | the quiz | evidence |
 | `revisit_prerequisite` | a quiz was failed again although a weak KC's lesson was read between the last two attempts | up to 2 lessons of the same dimension in earlier units, weak or not assessed, nearest unit first | evidence |
 | `review_weak_kc` | evidence-based concern on a KC outside a failed quiz; lesson not read since the last answer | lesson | evidence |
 | `practice_weak_kc` | same, lesson read since | the KC's practice quiz (layout kc), else its check quiz | evidence |
-| `refresh_after_absence` (1.4.0) | the learner has been away at least `ABSENCE_DAYS` (7) days, measured at the list's reference time (the cutoff in the replay, else the latest activity in the export) | the practice quiz (else check quiz) of the KC answered most recently, first in the list | evidence (the learner's own activity record) |
+| `refresh_after_absence` (1.4.0) | the learner has been away at least `ABSENCE_DAYS` (7) days, measured at the list's reference time (the cutoff in the replay, else the latest activity of the learner's population in the export, so simulated learners are measured against the simulated cohort and a real learner active today changes nothing for them) | the practice quiz (else check quiz) of the KC answered most recently, first in the list | evidence (the learner's own activity record) |
 | `challenge_strong_kc` | a KC with at least 5 answers at observed accuracy 0.80 or more, its check passed, its challenge quiz never attempted (at most 1, the most recently checked KC) | the KC's challenge quiz (hard pool questions), second in the forward items | evidence |
 | `prepare_predicted_difficulty` | prediction-based concern on a KC of the quiz the learner is about to take; lesson not read | lesson | prediction |
+| `take_placement` | the learner's course order reaches a unit whose placement quiz (`PLACEMENT-U<n>`) they have not attempted | that placement quiz, as the last forward item (Moodle keeps the rest of the unit closed until it is complete) | course order |
+| `skip_to_check` | a KC of the unit was answered at placement level `proficient` (both placement questions right, one of them hard) and its check quiz has no attempt yet | the KC's check quiz, in place of its lesson and practice quiz | evidence (the placement answers) |
 | `continue_course` | always | next open activity, from the learner's current unit | course order |
 | `start_course` | the learner has done nothing yet | first activity | course order |
 
@@ -73,12 +77,34 @@ earlier unit = prerequisite" is a **course-design assumption**
 (`config.PREREQUISITE_RELATION`), not a relation learned from data. A quiz of
 Unit 1 has no earlier unit, so only the loop applies there.
 
+**Placement (layout kc).** Every unit opens with a placement quiz
+(`PLACEMENT-U<n>`): one try, deferred feedback, no pass mark, and per KC of
+the unit one random pool question at difficulty 2 and one at difficulty 3
+(24 questions for a 12-KC unit). Moodle restricts every other activity of the
+unit until it is complete, so it is mandatory and the learner meets it only on
+reaching the unit. Its answers are ordinary graded answers: the knowledge
+engine counts them as evidence on the KCs they test, with no change to the
+estimator. The learner model regroups them per KC (`learner_placement.csv`)
+into a level: `proficient` (at least 2 answers, all right), `partial` or
+`not_shown`. Course order then skips the lesson and practice quiz of every
+proficient KC and offers its check directly (`skip_to_check`, with the
+sentence "You answered 2 of 2 placement questions on … correctly, including a
+harder one"); after the check is passed, `challenge_strong_kc` offers the
+harder quiz as for anyone. Partial and not-shown KCs keep the full path, and
+`continue_course` quotes their placement result. Skipping is a suggestion: the
+lessons stay open in Moodle. Once the KC's check has an attempt, the check
+result replaces the placement as the evidence that counts (a failed check sends
+the learner back through `revise_before_retry`). The two-answer threshold is a
+design choice, not a calibrated mastery estimate. The replay's course-12 data
+predates the placement quizzes, so the placement rules are not part of the
+replayed numbers.
+
 **Quiz roles (layout kc).** A KC's quiz (`quiz_of_kc`: retry, contingency,
 "is the KC checked?") is always a **check** quiz; practice and challenge
 quizzes are kept apart (`practice_of_kc`, `challenge_of_kc`). The upcoming
 quiz of `prepare_predicted_difficulty` is the next open check quiz. A KC's
 practice quiz leaves course order once its check is passed, a unit's check-in
-once any check of that unit was attempted, and challenge quizzes appear only
+(courses that use check-ins) once any check of that unit was attempted, and challenge quizzes appear only
 through `challenge_strong_kc`. A course without roles has only check
 quizzes, so every rule above works on it unchanged.
 

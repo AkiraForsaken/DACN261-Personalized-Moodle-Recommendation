@@ -16,7 +16,7 @@ RECOMMENDATIONS_FILE = "recommendations.csv"
 MANIFEST_FILE = "recommendation_manifest.json"
 
 # Bump when rules, ranking or reason texts change; stored on every row.
-RECOMMENDER_VERSION = "1.4.0"
+RECOMMENDER_VERSION = "1.6.0"
 
 # --- list shape --------------------------------------------------------------
 TOP_N = 5  # recommendations per learner
@@ -65,3 +65,10 @@ CHALLENGE_MIN_ANSWERS = 5
 CHALLENGE_MIN_ACCURACY = 0.80
 # At most this many challenge items per list; they compete for forward slots.
 MAX_CHALLENGE = 1
+
+# --- unit placement (layout kc) -------------------------------------------------
+# Placement levels come from the learner model (learner_placement.csv): a KC
+# with every placement answer right (two: one medium, one hard) is
+# "proficient". Its lesson and practice quiz leave course order and its check
+# quiz is recommended directly (skip_to_check). Design choice, not calibrated.
+PLACEMENT_SKIP_LEVEL = "proficient"

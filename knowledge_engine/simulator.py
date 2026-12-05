@@ -51,9 +51,12 @@ DEFAULT_PASS_FRACTION = 0.7
 
 # --- unit-sequence navigation (courses with quiz roles, layout kc) -------------
 # Used only when the course's quizzes carry the roles of moodle_setup layout
-# kc (check-in, practice, check, review, challenge). Every value below is a
-# generator assumption, recorded in the plan manifest.
-UNIT_ROLES = ("checkin", "practice")
+# kc (placement or check-in, practice, check, review, challenge). Every value
+# below is a generator assumption, recorded in the plan manifest.
+UNIT_ROLES = ("checkin", "placement", "practice")
+# A unit's entry quiz, taken once before its KCs: the placement quiz (layout
+# kc) or a check-in (courses that use one).
+ENTRY_ROLES = ("placement", "checkin")
 # Authored labels shift the drawn difficulties (logit units), plus noise, so
 # the labels and the simulated answers agree on average without being exact.
 DIFFICULTY_OFFSET = {"1": -0.6, "2": 0.0, "3": 0.6}
@@ -70,6 +73,82 @@ P_BACK = 0.15
 P_CHALLENGE = 0.2
 # Up to this many practice attempts before a KC's first check (binomial).
 MAX_PRACTICE_ATTEMPTS = 2
+# A KC with every placement answer right (both, one of them hard): the chance
+# that the learner follows the recommendation and goes straight to its check,
+# skipping lesson and practice.
+P_FOLLOW_PLACEMENT = 0.8
+
+# Demo personas: the first simulated learners get fixed traits so that every
+# situation the demo shows exists in the data (every other learner is drawn at
+# random). Their random traits are drawn anyway and then overridden, so the
+# other learners' random streams do not depend on the personas.
+#   ability       logit offset of every answer (others: N(0, 1))
+#   entry_unit    index of the first unit (others: random)
+#   sessions      number of sessions (others: 1 + Poisson(Gamma))
+#   study         chance of reading a lesson before a first check
+#   revise        chance of revising after a failed check
+DEMO_PERSONAS = (
+    {"name": "strong: places out of most points, goes to checks and challenges",
+     "ability": 2.0, "entry_unit": 0, "sessions": 40, "study": 0.2, "revise": 0.8,
+     "ends_days_before_last": 0},
+    {"name": "average: mixed placement, the usual lesson-practice-check path",
+     "ability": 0.0, "entry_unit": 0, "sessions": 30, "study": 0.6, "revise": 0.6,
+     "ends_days_before_last": 0},
+    {"name": "weak: low placement, reads every lesson, fails and revises",
+     "ability": -1.3, "entry_unit": 0, "sessions": 30, "study": 0.9, "revise": 0.9,
+     "ends_days_before_last": 0},
+    {"name": "struggling: fails checks repeatedly (stuck / retry cap)",
+     "ability": -2.2, "entry_unit": 0, "sessions": 14, "study": 0.9, "revise": 1.0,
+     "ends_days_before_last": 0},
+    {"name": "skips ahead: starts at Unit 4",
+     "ability": 1.2, "entry_unit": 3, "sessions": 20, "study": 0.4, "revise": 0.6,
+     "ends_days_before_last": 0},
+    {"name": "placement only: took Unit 1's placement, nothing else yet",
+     "ability": 0.5, "entry_unit": 0, "sessions": 1, "study": 0.5, "revise": 0.5,
+     "ends_days_before_last": 0},
+    {"name": "away: a few early sessions, then a long break (refresh after absence)",
+     "ability": 0.3, "entry_unit": 0, "sessions": 5, "study": 0.5, "revise": 0.5,
+     "ends_days_before_last": 30},
+)
+
+
+def _time_shift(learner, delta):
+    """Move one plan learner's whole timeline by ``delta`` seconds."""
+    learner["enrol_start"] += delta
+    for attempt in learner["attempts"]:
+        attempt["start"] += delta
+        attempt["finish"] += delta
+        if attempt.get("review_at") is not None:
+            attempt["review_at"] += delta
+        for page in attempt.get("views_before", []):
+            page["time"] += delta
+        for answer in attempt["answers"]:
+            answer["time"] += delta
+
+
+def align_personas(plan, personas):
+    """Let each demonstration persona's last activity fall
+    ``ends_days_before_last`` days (plus one hour per persona) before the
+    cohort's last activity. The recommender measures absence from the latest
+    activity in the export, so without this a persona with few sessions would
+    look away whatever it stands for. A pure time shift: the gaps inside the
+    persona's own timeline, and therefore its answers, are unchanged, and no
+    random number is drawn."""
+    def last_time(learner):
+        return max((a["finish"] for a in learner["attempts"]), default=None)
+
+    others = [last_time(l) for l in plan if "persona" not in l and l["attempts"]]
+    if not others:
+        return
+    cohort_last = max(others)
+    by_name = {persona["name"]: persona for persona in personas}
+    for index, learner in enumerate(l for l in plan if "persona" in l):
+        own_last = last_time(learner)
+        if own_last is None:
+            continue
+        days = by_name[learner["persona"]].get("ends_days_before_last", 0)
+        target = cohort_last - days * DAY - (index + 1) * 3600
+        _time_shift(learner, int(target - own_last))
 
 
 def make_course(
@@ -485,11 +564,11 @@ def _unit_structure(quizzes):
             if kcs:
                 practice_of.setdefault(kcs[0], quiz)
             continue
-        unit = units.setdefault(section, {"checkin": None, "kcs": [], "review": None})
+        unit = units.setdefault(section, {"entry": None, "kcs": [], "review": None})
         if section not in order:
             order.append(section)
-        if role == "checkin":
-            unit["checkin"] = unit["checkin"] or quiz
+        if role in ENTRY_ROLES:
+            unit["entry"] = unit["entry"] or quiz
         elif role == "review":
             unit["review"] = unit["review"] or quiz
         elif kcs:  # a check quiz: one KC in this layout
@@ -515,6 +594,7 @@ def simulate_unit_plan(
     overviews=None,
     lesson_gain=DEFAULT_LESSON_GAIN,
     pass_fraction=DEFAULT_PASS_FRACTION,
+    personas=DEMO_PERSONAS,
 ):
     """Simulated learners for a course with quiz roles (moodle_setup layout kc).
 
@@ -528,8 +608,11 @@ def simulate_unit_plan(
     Navigation follows the unit sequence. A learner starts in a random unit
     and, session by session:
 
-    * on entering a unit views its overview and takes its check-in once;
-    * per KC: reads the lesson (``study_propensity``) before the first check,
+    * on entering a unit views its overview and takes its placement quiz (or
+      check-in) once;
+    * per KC: if every placement answer on it was right, goes straight to the
+      check with probability ``P_FOLLOW_PLACEMENT``; otherwise
+      reads the lesson (``study_propensity``) before the first check,
       takes 0-``MAX_PRACTICE_ATTEMPTS`` practice attempts, then the check;
       after a pass moves to the next KC, after a fail retries in a later
       session (revising the lesson first with ``revise_propensity``), and
@@ -540,8 +623,12 @@ def simulate_unit_plan(
       challenge quiz (``P_CHALLENGE``).
 
     Random slots draw distinct candidate questions within an attempt (the
-    plan records the choice per slot, and the injector forces it). Check-in
-    answers give the usual practice gain (generator assumption).
+    plan records the choice per slot, and the injector forces it). Placement
+    and check-in answers give the usual practice gain (generator assumption).
+
+    The first ``len(personas)`` learners are the demo personas
+    (``DEMO_PERSONAS``): fixed ability, entry unit, number of sessions and
+    study habits, never inactive; the manifest lists them by learner id.
 
     Returns ``(plan, manifest)`` like ``simulate_plan``; each attempt also has
     ``role`` and ``slots`` (``[{"slot", "entry_id"}]`` for random slots).
@@ -575,7 +662,8 @@ def simulate_unit_plan(
         + rng.normal(0.0, ITEM_NOISE_SD, len(entry_ids)),
     ))
     counts = dict.fromkeys(
-        ("lesson_views", "overview_views", "revisions", "reviews", "moved_on_after_failed_checks"), 0
+        ("lesson_views", "overview_views", "revisions", "reviews", "moved_on_after_failed_checks",
+         "skipped_to_check"), 0
     )
     attempts_by_role = {}
 
@@ -594,6 +682,13 @@ def simulate_unit_plan(
         revise_propensity = rng.beta(2.0, 2.0)
         review_propensity = rng.beta(1.5, 4.0)
         practice_propensity = rng.beta(2.0, 2.0)
+        persona = personas[number - 1] if number <= len(personas) else None
+        if persona is not None:
+            ability = persona["ability"]
+            entry_unit = persona["entry_unit"] % len(units)
+            n_sessions = persona["sessions"]
+            study_propensity = persona["study"]
+            revise_propensity = persona["revise"]
         learner = {
             "number": number,
             "learner_id": f"sim-{number:04d}",
@@ -601,13 +696,16 @@ def simulate_unit_plan(
             "attempts": [],
         }
         plan.append(learner)
-        if rng.random() < inactive_share:
+        if persona is not None:
+            learner["persona"] = persona["name"]
+        if rng.random() < inactive_share and persona is None:
             continue
 
         gain = dict.fromkeys(kc_ids, 0.0)
         practice = dict.fromkeys(kc_ids, 0)
         last_seen, attempts_per_quiz, failed_in_a_row = {}, {}, {}
         seen_sections, checked, passed_checks = set(), [], set()
+        placed_out = set()  # KCs with every placement answer right
         state = {"clock": enrol, "unit": entry_unit, "kc": 0, "revision": None}
 
         def decay(kc_id, now):
@@ -698,6 +796,13 @@ def simulate_unit_plan(
                 attempt["review_at"] = state["clock"]
                 counts["reviews"] += 1
             learner["attempts"].append(attempt)
+            if role == "placement":
+                by_kc = {}
+                for answer in attempt["answers"]:
+                    by_kc.setdefault(answer["kc_id"], []).append(answer["correct"])
+                placed_out.update(
+                    kc for kc, marks in by_kc.items() if len(marks) >= 2 and all(marks)
+                )
             return right / len(entries) if entries else 0.0
 
         def pause():
@@ -706,6 +811,9 @@ def simulate_unit_plan(
         def check_block(kc_id, practice_quiz, check, views, unit):
             """Lesson, practice and the check of one KC; returns nothing."""
             first = check["quiz_id"] not in attempts_per_quiz
+            if first and kc_id in placed_out and rng.random() < P_FOLLOW_PLACEMENT:
+                counts["skipped_to_check"] += 1
+                first = False  # no lesson, no practice: straight to the check
             if first and kc_id in lessons and rng.random() < study_propensity:
                 views.append(view(lessons[kc_id], "lesson", kc_id))
             n_practice = (
@@ -774,9 +882,9 @@ def simulate_unit_plan(
                     seen_sections.add(section)
                     if section in overviews:
                         views.append(view(overviews[section], "overview"))
-                checkin = unit["checkin"]
-                if checkin is not None and checkin["quiz_id"] not in attempts_per_quiz:
-                    take(checkin, views)
+                entry = unit["entry"]
+                if entry is not None and entry["quiz_id"] not in attempts_per_quiz:
+                    take(entry, views)
                     views.clear()
                     break
                 while (
@@ -796,6 +904,8 @@ def simulate_unit_plan(
                     take(review, views)
                     views.clear()
                     break
+
+    align_personas(plan, personas)
 
     manifest = {
         "simulated": True,
@@ -821,15 +931,19 @@ def simulate_unit_plan(
             "p_review_quiz": P_REVIEW_QUIZ,
             "p_back": P_BACK,
             "p_challenge": P_CHALLENGE,
+            "p_follow_placement": P_FOLLOW_PLACEMENT,
             "difficulty_offset": DIFFICULTY_OFFSET,
             "item_noise_sd": ITEM_NOISE_SD,
             "cefr_offset": CEFR_OFFSET,
             "kc_noise_sd": KC_NOISE_SD,
             "note": (
                 "Authored difficulty and CEFR labels set the drawn difficulties, "
-                "so their effect on simulated accuracy is built in. Check-in "
-                "answers give the usual practice gain."
+                "so their effect on simulated accuracy is built in. Placement "
+                "and check-in answers give the usual practice gain."
             ),
+        },
+        "personas": {
+            learner["learner_id"]: learner["persona"] for learner in plan if "persona" in learner
         },
         "learners": len(plan),
         "learners_with_answers": sum(1 for learner in plan if learner["attempts"]),

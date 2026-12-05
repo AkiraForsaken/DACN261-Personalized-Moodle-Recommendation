@@ -113,3 +113,17 @@ def test_rules_without_context_is_the_old_behaviour():
     assert (QUIZ_1, schemas.RETRY_QUIZ) in _codes(recommend(stuck, _inputs(stuck), policy="rules_without_context"))
     # The switch is reset afterwards.
     assert _codes(recommend(learner, inputs))[0][1] == schemas.REFRESH_AFTER_ABSENCE
+
+
+def test_a_real_learner_active_today_does_not_make_simulated_learners_look_away():
+    """The reference time is per population: a backdated simulated cohort keeps
+    its own "now"."""
+    learner, _ = _away(0)
+    learner.population = "simulated"
+    real = _learner("8", kcs={"KC-B": KCState(attempts=1, observed_accuracy=1.0,
+                                              last_attempt=400 * DAY)})
+    real.population = "moodle_collector"
+    inputs = _inputs(learner, others=(real,))
+    assert reference_time(inputs, "simulated") == 100 * DAY
+    assert reference_time(inputs, "moodle_collector") == 400 * DAY
+    assert schemas.REFRESH_AFTER_ABSENCE not in [code for _, code in _codes(recommend(learner, inputs))]

@@ -83,8 +83,10 @@ python moodle-sync.py refresh --course <id> --learners 7,12   # refresh named le
 2. The observer (`local_microlearning\observer`) writes a row into
    `local_microlearning_refresh` when a learner has dealt with `top_n` items
    (`list_done`), submitted a quiz attempt below its pass mark (`quiz_failed`,
-   setting), or was enrolled without a profile (`new_learner`). One pending
-   request per learner and course.
+   setting), submitted any other quiz attempt (`quiz_submitted`: its answers
+   change the knowledge estimates, so the profile follows at once), or was
+   enrolled without a profile (`new_learner`). One pending request per learner
+   and course.
 3. With an engine URL set, the observer also queues the ad hoc task
    `refresh_learner`, which asks the engine service to refresh the learner,
    downloads the bundle and imports it ([api/README.md](../api/README.md)).

@@ -5,8 +5,8 @@ from .db import write_csv
 
 # Third authoring convention (next to the KC question category and the KC
 # competency): a quiz's role is the prefix of its course-module ID number,
-# e.g. ``CHECK-KC001``, ``PRACTICE-KC001``, ``CHECKIN-U3``. Kept in step with
-# ``moodle_setup.content.QUIZ_ROLES`` (a test checks this).
+# e.g. ``CHECK-KC001``, ``PRACTICE-KC001``, ``PLACEMENT-U1``, ``CHECKIN-U3``.
+# Kept in step with ``moodle_setup.content.QUIZ_ROLES`` (a test checks this).
 QUIZ_ROLE_CHECK = "check"
 QUIZ_ROLE_PREFIXES = {
     "CHECK": QUIZ_ROLE_CHECK,
@@ -14,6 +14,7 @@ QUIZ_ROLE_PREFIXES = {
     "CHECKIN": "checkin",
     "REVIEW": "review",
     "CHALLENGE": "challenge",
+    "PLACEMENT": "placement",
 }
 CATALOG_COLUMNS = [
     "course_module_id",

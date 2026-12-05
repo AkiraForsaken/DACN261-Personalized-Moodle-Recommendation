@@ -91,41 +91,15 @@ def test_kc_layout_is_the_default_microlearning_course():
     assert max(per_kc.values()) <= content.MAX_QUESTIONS_PER_KC
 
 
-# SHA-256 of course 10's build spec (layout dimension, ``json.dumps(spec,
-# sort_keys=True)``) recorded before difficulty, CEFR levels, the practice pool
-# and quiz roles were added. Those are layout-kc only; course 10 must not move.
-COURSE_10_SPEC_SHA256 = "1bd8a8520f84e3c02c82c075cfae3e09ff7b245238cc531aba5439a2b577913a"
-
-
-def test_dimension_layout_keeps_course_10_unchanged():
-    spec = content.build_spec(layout="dimension")
-    kc_spec = content.build_spec(layout="kc")
-
-    assert (spec["shortname"], spec["fullname"]) == ("ENG-MICRO", "English Microlearning")
-    digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
-    assert digest == COURSE_10_SPEC_SHA256
-    assert not {"quizzes", "sections", "question_tags"} & set(spec)
-    # Same units, KCs and check questions; layout kc only adds fields.
-    assert spec["units"] == kc_spec["units"] and spec["dimensions"] == kc_spec["dimensions"]
-    core = ("kc_id", "unit", "dimension", "name", "objective")
-    assert spec["kcs"] == [{key: kc[key] for key in core} for kc in kc_spec["kcs"]]
-    checks = [q for q in kc_spec["questions"] if q["item_set"] == content.CHECK_SET]
-    assert spec["questions"] == [
-        {key: q[key] for key in ("kc_id", "name", "stem", "options")} for q in checks
-    ]
-    with pytest.raises(ValueError, match="Unknown course layout"):
-        content.build_spec(layout="unit")
-
-
 def test_kc_layout_rejects_a_check_quiz_longer_than_five_items(course_copy):
     for number in range(6):
         _append(course_copy, f"KC001 | 2 | Extra stem number {number}? | a{number} | b | c | d")
     catalog, questions = content.load_catalog(course_copy), content.load_questions(course_copy)
 
-    kc_problems = content.validate(catalog, questions, layout="kc")
-    assert any(p.startswith("KC001:") and "at most 5" in p for p in kc_problems)
-    # The mixed-quiz layout has no upper bound.
-    assert not any("at most" in p for p in content.validate(catalog, questions, layout="dimension"))
+    problems = content.validate(catalog, questions)
+    assert any(p.startswith("KC001:") and "at most 5" in p for p in problems)
+    with pytest.raises(ValueError, match="Unknown course layout"):
+        content.build_spec(layout="dimension")
 
 
 def test_validation_rejects_unknown_dimension(course_copy):
@@ -149,10 +123,17 @@ def test_malformed_line_is_an_error(course_copy):
 # --- attempt plan --------------------------------------------------------------
 
 
+def _check_spec():
+    """The shipped course with its check questions only: the input of the
+    role-less mixed-quiz fixtures below (one quiz per unit and dimension, as
+    the synthetic KT generator builds them)."""
+    spec = content.build_spec()
+    return {**spec, "questions": [q for q in spec["questions"] if q["item_set"] == content.CHECK_SET]}
+
+
 def _quizzes():
-    """The mixed-quiz course (layout dimension) as export_structure.php would
-    report it (fake entry ids)."""
-    spec = content.build_spec(layout="dimension")
+    """Role-less mixed quizzes, one per unit and dimension (fake entry ids)."""
+    spec = _check_spec()
     unit_of = {kc["kc_id"]: (kc["unit"], content.DIMENSION_ORDER.index(kc["dimension"])) for kc in spec["kcs"]}
     grouped = {}
     for entry_id, question in enumerate(spec["questions"], start=1):
@@ -320,9 +301,9 @@ def test_lesson_html_is_escaped_and_marks_wrong_forms():
 
 
 def _course_structure():
-    """The mixed-quiz course (layout dimension) as export_structure.php reports
-    it after a rebuild."""
-    spec = content.build_spec(layout="dimension")
+    """Role-less mixed quizzes with lesson and overview pages, as
+    export_structure.php reports a course without quiz roles."""
+    spec = _check_spec()
     quizzes, lessons, overviews, cmid = [], {}, {}, 1000
     by_unit_dim = {}
     for entry_id, question in enumerate(spec["questions"], start=1):
@@ -432,7 +413,6 @@ def _kc_problems(course_dir):
     return content.validate(
         content.load_catalog(course_dir),
         content.load_questions(course_dir),
-        layout="kc",
         pool=content.load_pool(course_dir),
     )
 
@@ -496,13 +476,6 @@ def test_pool_needs_every_difficulty_and_enough_hard_items(course_copy):
     assert "KC001: 0 hard pool question(s), a challenge quiz needs 2" in problems
 
 
-def test_dimension_layout_ignores_the_pool(course_copy):
-    shutil.rmtree(course_copy / "questions" / "pool")
-    assert content.build_spec(course_copy, layout="dimension")["layout"] == "dimension"
-    with pytest.raises(ValueError, match="0 pool question"):
-        content.build_spec(course_copy, layout="kc")
-
-
 def test_kc_layout_quizzes_carry_a_role_in_their_id_number():
     spec = content.build_spec()
     quizzes = spec["quizzes"]
@@ -514,7 +487,7 @@ def test_kc_layout_quizzes_carry_a_role_in_their_id_number():
         assert content.QUIZ_ROLES[prefix] == quiz["role"] and suffix
     assert len({quiz["idnumber"] for quiz in quizzes}) == len(quizzes)
     assert {role: len(items) for role, items in by_role.items()} == {
-        "checkin": 8, "practice": 96, "check": 96, "review": 7, "challenge": 96,
+        "placement": 8, "practice": 96, "check": 96, "review": 7, "challenge": 96,
     }
     questions = {q["name"]: q for q in spec["questions"]}
     for check in by_role["check"]:
@@ -523,7 +496,7 @@ def test_kc_layout_quizzes_carry_a_role_in_their_id_number():
         assert {questions[name]["kc_id"] for name in check["questions"]} == set(check["kc_ids"])
         assert all(questions[name]["item_set"] == content.CHECK_SET for name in check["questions"])
         assert content.MIN_QUESTIONS_PER_KC <= len(check["questions"]) <= content.MAX_QUESTIONS_PER_KC
-    for role in ("checkin", "practice", "review", "challenge"):
+    for role in ("placement", "practice", "review", "challenge"):
         for quiz in by_role[role]:
             # Random pool questions only, never a check question, and no pass mark.
             assert quiz["questions"] == [] and quiz["pass_fraction"] is None
@@ -537,21 +510,31 @@ def test_kc_layout_quizzes_carry_a_role_in_their_id_number():
         and all(content.difficulty_tag(3) in slot["tags"] for slot in q["slots"])
         for q in by_role["challenge"]
     )
-    assert [q["max_attempts"] for q in by_role["checkin"]] == [1] * 8
+    assert [q["max_attempts"] for q in by_role["placement"]] == [1] * 8
     assert {q["max_attempts"] for role in ("practice", "check", "review", "challenge") for q in by_role[role]} == {0}
     assert sorted(kc for q in by_role["practice"] for kc in q["kc_ids"]) == sorted(kc_ids)
 
 
-def test_check_in_asks_every_kc_of_its_unit_before_teaching():
+def test_placement_asks_every_kc_of_its_unit_twice_before_teaching():
     spec = content.build_spec()
     unit_of = {kc["kc_id"]: kc["unit"] for kc in spec["kcs"]}
     quizzes = {quiz["idnumber"]: quiz for quiz in spec["quizzes"]}
     for section in spec["sections"][:-1]:
         items = section["items"]
         assert items[0] == {"type": "overview"}
-        checkin = quizzes[items[1]["idnumber"]]
-        assert checkin["role"] == "checkin"
-        assert sorted(checkin["kc_ids"]) == sorted(k for k, u in unit_of.items() if u == section["number"])
+        placement = quizzes[items[1]["idnumber"]]
+        assert placement["role"] == "placement" and placement["gates_unit"]
+        assert placement["idnumber"] == f"PLACEMENT-U{section['number']}"
+        assert placement["max_attempts"] == 1 and placement["pass_fraction"] is None
+        unit_kcs = sorted(k for k, u in unit_of.items() if u == section["number"])
+        assert sorted(placement["kc_ids"]) == unit_kcs
+        # One medium and one hard pool question per KC: 2 x 12 = 24 slots.
+        assert sorted((slot["kc_id"], slot["tags"][1]) for slot in placement["slots"]) == sorted(
+            (kc_id, content.difficulty_tag(level))
+            for kc_id in unit_kcs for level in content.PLACEMENT_DIFFICULTIES
+        )
+        # Only the placement quiz gates its unit.
+        assert sum(quizzes[i["idnumber"]]["gates_unit"] for i in items if i["type"] == "quiz") == 1
         # Then lesson -> practice -> check for each KC, in that order.
         body = items[2:-1] if section["number"] > 1 else items[2:]
         for lesson, practice, check in zip(body[0::3], body[1::3], body[2::3]):
@@ -604,49 +587,37 @@ def test_kc_layout_questions_carry_difficulty_set_and_cefr_tags():
 
 def test_kc_lesson_points_to_its_own_practice_and_check():
     spec = content.build_spec()
-    dim_spec = content.build_spec(layout="dimension")
     assert "practice quiz on this point" in spec["lessons"][0]["html"]
     assert "unit's" not in spec["lessons"][0]["html"]
-    assert "practise this point in the unit's" in dim_spec["lessons"][0]["html"]
-
-
-def test_build_refuses_quiz_roles_when_the_php_does_not_support_them(monkeypatch):
-    calls = []
-    monkeypatch.setattr(cli.docker, "copy_in", lambda *a: calls.append(a))
-    monkeypatch.setattr(cli.docker, "run_php", lambda *a: calls.append(a))
-    monkeypatch.setattr(cli, "BUILD_SUPPORTS_QUIZ_ROLES", False)
-    with pytest.raises(SystemExit, match="cannot build them yet"):
-        cli.main(["build-course", "--layout", "kc"])
-    assert calls == []  # nothing copied into or run in Moodle
-    assert content.build_spec(layout="dimension").get("quizzes") is None
 
 
 def test_build_sends_the_kc_spec_and_reports_roles(monkeypatch, tmp_path, capsys):
     sent = {}
 
     def fake_copy_in(path, *args):
-        sent["spec"] = json.loads(Path(path).read_text())
+        sent[Path(path).name] = json.loads(Path(path).read_text())
         return "/tmp/spec.json"
 
+    scripts = []
     monkeypatch.setattr(cli.docker, "copy_in", fake_copy_in)
-    monkeypatch.setattr(cli.docker, "run_php", lambda *a: {
+    monkeypatch.setattr(cli.docker, "run_php", lambda script, *a: scripts.append(script) or {
         "course_id": 12, "shortname": "ENG-MICRO-KC", "kcs": 96, "questions": 774,
         "lessons": 96, "quizzes": 303, "gradepass": 7, "layout": "kc", "competencies": 96,
         "competency_links": 600, "quizzes_by_role": {"check": 96}, "random_slots": 600,
     })
     monkeypatch.setattr(cli.CourseWorkspace, "of", lambda *a: type(
         "W", (), {"base": tmp_path, "write_course_info": lambda self, **k: None})())
-    assert cli.BUILD_SUPPORTS_QUIZ_ROLES
     cli.main(["build-course", "--layout", "kc", "--rebuild"])
-    assert len(sent["spec"]["quizzes"]) == 303
+    assert len(sent["course_spec.json"]["quizzes"]) == 303
+    assert scripts == ["build_course.php"]
     out = capsys.readouterr().out
     assert "Quizzes by role" in out and "MOODLE_COURSE_ID=12" in out
 
 
 # --- simulator: courses with quiz roles (layout kc) --------------------------------
 
-# Digests of simulate_plan on the mixed-quiz course, recorded before the
-# unit-sequence simulator was added: courses without roles must not change.
+# Digests of simulate_plan on the role-less fixtures: the generator behind the
+# synthetic KT data must not change by accident.
 SIMULATOR_DIGEST_PAGES = "2a95dd093c6b9fc536730e7502c5a8c5e125eb21e3b03499a89395432d794384"
 SIMULATOR_DIGEST_PLAIN = "40e9c75233f7c5e13d32414c021ad33ad215d2b4098045ccae61d4fc2b36708c"
 
@@ -719,7 +690,7 @@ def test_unit_plan_is_deterministic_and_extends_a_smaller_cohort():
     (larger, _), _ = _unit_plan(n_learners=70)
     assert plan == again and larger[:40] == plan
     assert manifest["navigation"] == "unit_sequence"
-    assert set(manifest["attempts_by_role"]) >= {"checkin", "practice", "check"}
+    assert set(manifest["attempts_by_role"]) >= {"placement", "practice", "check"}
 
 
 def test_unit_plan_follows_the_unit_sequence():
@@ -730,15 +701,15 @@ def test_unit_plan_follows_the_unit_sequence():
         for index, attempt in enumerate(learner["attempts"]):
             quiz = by_id[attempt["quiz_id"]]
             assert attempt["role"] == quiz["role"]
-            if quiz["role"] == "checkin":
-                assert quiz["quiz_id"] not in checkins  # one check-in attempt
+            if quiz["role"] == "placement":
+                assert quiz["quiz_id"] not in checkins  # one placement attempt
                 checkins[quiz["quiz_id"]] = index
             if quiz["role"] == "check":
                 first_check.setdefault(quiz["section"], index)
                 passed = sum(a["correct"] for a in attempt["answers"]) / len(attempt["answers"]) >= 0.7
                 streak[quiz["quiz_id"]] = 0 if passed else streak.get(quiz["quiz_id"], 0) + 1
                 assert streak[quiz["quiz_id"]] <= simulator.MAX_CHECK_ATTEMPTS_SIM
-        # The check-in of a unit comes before its first check.
+        # The placement of a unit comes before its first check.
         for quiz_id, index in checkins.items():
             section = by_id[quiz_id]["section"]
             assert index < first_check.get(section, 10**9)
@@ -793,3 +764,32 @@ def test_annotate_plan_reproduces_a_unit_plan_with_its_items():
     users = {learner["number"]: 900 + learner["number"] for learner in plan}
     annotated = annotate_plan(stored, structure, users)
     assert annotated["learners"][0]["attempts"] == plan[0]["attempts"] or not plan[0]["attempts"]
+
+
+def test_demo_personas_come_first_and_never_sit_out():
+    (plan, manifest), quizzes = _unit_plan(n_learners=40)
+    personas = simulator.DEMO_PERSONAS
+    assert list(manifest["personas"]) == [f"sim-{n:04d}" for n in range(1, len(personas) + 1)]
+    by_id = {quiz["quiz_id"]: quiz for quiz in quizzes}
+    for learner, persona in zip(plan, personas):
+        assert learner["persona"] == persona["name"] and learner["attempts"]
+    # "placement only": the first unit's placement and nothing else.
+    only = plan[[p["name"] for p in personas].index(
+        next(p["name"] for p in personas if p["name"].startswith("placement only")))]
+    assert [by_id[a["quiz_id"]]["role"] for a in only["attempts"]] == ["placement"]
+
+
+def test_learners_who_place_out_of_a_kc_often_go_straight_to_its_check():
+    (plan, manifest), quizzes = _unit_plan(n_learners=120)
+    assert manifest["page_behaviour"]["skipped_to_check"] > 0
+    assert manifest["navigation_assumptions"]["p_follow_placement"] == simulator.P_FOLLOW_PLACEMENT
+
+
+def test_personas_end_near_the_cohort_end_except_the_away_one():
+    (plan, _), _ = _unit_plan(n_learners=40)
+    last = lambda learner: max(a["finish"] for a in learner["attempts"])
+    cohort_last = max(last(l) for l in plan if "persona" not in l and l["attempts"])
+    for learner, persona in zip(plan, simulator.DEMO_PERSONAS):
+        gap_days = (cohort_last - last(learner)) / simulator.DAY
+        assert 0 < gap_days < persona["ends_days_before_last"] + 1
+        assert learner["enrol_start"] <= learner["attempts"][0]["start"]

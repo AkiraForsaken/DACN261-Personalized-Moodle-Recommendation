@@ -34,12 +34,12 @@ reading a lesson never shows a quiz answer.
 
 ``build_spec`` turns the content into the JSON the Moodle build script reads:
 one question category per KC (ID number = kc_id) under a category per
-dimension and one lesson page per KC, plus, depending on the layout:
-
-* ``kc`` (default, course ENG-MICRO-KC): the microlearning layout, modelled on
+dimension and one lesson page per KC, plus the course layout ``kc`` (course
+ENG-MICRO-KC), the microlearning layout modelled on
   EdNet/Santa (diagnose, practise with feedback, check, review). Each unit
-  runs: overview, a check-in (one pool question per KC of the unit, before
-  teaching), then per KC its lesson, a short practice quiz (random pool
+  runs: overview, a placement quiz (per KC of the unit one medium and one
+  hard pool question, before teaching; the unit's other activities wait for
+  it), then per KC its lesson, a short practice quiz (random pool
   questions, no pass mark) and its 4-5 question check quiz (fixed questions,
   pass mark), and from unit 2 a mixed review quiz on earlier units. A final
   section holds one challenge quiz per KC (hard pool questions only). Every
@@ -50,8 +50,6 @@ dimension and one lesson page per KC, plus, depending on the layout:
   Questions keep their KC question category: Moodle has no per-question
   competency. Check and pool questions share that category and are told apart
   by question tags, which also carry difficulty and CEFR level.
-* ``dimension`` (course ENG-MICRO, id 10): one practice quiz per unit and
-  dimension mixing ~3 KCs; the lesson's KC is its course-module ID number.
 """
 
 import csv
@@ -60,21 +58,15 @@ import re
 from pathlib import Path
 
 COURSE_DIR = Path(__file__).resolve().parent / "course"
-COURSE_FULLNAME = "English Microlearning"
-COURSE_SHORTNAME = "ENG-MICRO"
-LAYOUT_DIMENSION = "dimension"  # one quiz per unit and dimension (course 10)
-LAYOUT_KC = "kc"  # one lesson + one quiz per KC
-LAYOUTS = (LAYOUT_KC, LAYOUT_DIMENSION)
+LAYOUT_KC = "kc"  # one lesson + one placement, practice and check quiz per KC
+LAYOUTS = (LAYOUT_KC,)
 DEFAULT_LAYOUT = LAYOUT_KC
-COURSES = {
-    LAYOUT_DIMENSION: (COURSE_FULLNAME, COURSE_SHORTNAME),
-    LAYOUT_KC: ("English Microlearning (one KC per activity)", "ENG-MICRO-KC"),
-}
-KC_COURSE_SHORTNAME = COURSES[LAYOUT_KC][1]
+COURSE_FULLNAME = "English Microlearning (one KC per activity)"
+KC_COURSE_SHORTNAME = "ENG-MICRO-KC"
 # Competency framework holding one competency per KC (layout ``kc``).
 KC_FRAMEWORK_IDNUMBER = "ENG-MICRO-KCS"
 MIN_QUESTIONS_PER_KC = 4
-# A one-KC check quiz stays short: 3-5 items (only enforced for layout ``kc``).
+# A one-KC check quiz stays short: 3-5 items.
 MAX_QUESTIONS_PER_KC = 5
 OPTIONS_PER_QUESTION = 4
 DIMENSION_ORDER = ["Grammar", "Vocabulary", "Reading", "Writing"]
@@ -118,20 +110,33 @@ def cefr_tag(level):
     return f"{TAG_PREFIX}cefr-{level.lower()}"
 
 
-# Quiz role = course-module ID number prefix (``CHECK-KC001``, ``CHECKIN-U3``).
-# A quiz without a known prefix is a check quiz, so courses built before this
-# convention (course 10) read exactly as before.
+# Quiz role = course-module ID number prefix (``CHECK-KC001``, ``PLACEMENT-U3``).
+# ``CHECKIN`` (a one-question-per-KC diagnostic) stays a known role for courses
+# that use it (the previous build of the reference course); layout kc uses unit
+# placement quizzes instead. A quiz without a known prefix is a check quiz, so
+# a course without roles needs no change.
 ROLE_CHECK, ROLE_PRACTICE, ROLE_CHECKIN = "check", "practice", "checkin"
 ROLE_REVIEW, ROLE_CHALLENGE = "review", "challenge"
+ROLE_PLACEMENT = "placement"
 QUIZ_ROLES = {
     "CHECK": ROLE_CHECK,
     "PRACTICE": ROLE_PRACTICE,
     "CHECKIN": ROLE_CHECKIN,
     "REVIEW": ROLE_REVIEW,
     "CHALLENGE": ROLE_CHALLENGE,
+    "PLACEMENT": ROLE_PLACEMENT,
 }
 ROLE_PREFIX = {role: prefix for prefix, role in QUIZ_ROLES.items()}
 CHALLENGE_SECTION_NAME = "Challenge practice"
+
+# --- layout ``kc``: the unit placement quiz -----------------------------------
+# Each unit opens with a placement quiz (``PLACEMENT-U<n>``, replacing the
+# check-in): one try, no pass mark, per KC of the unit one random pool question
+# of each of these difficulties (medium, hard). Every other activity of the
+# unit is restricted until it is complete. Both answers right on a KC lets the
+# learner skip that KC's lesson and practice and go straight to its check
+# (recommender ``skip_to_check``). Authored choices, not calibrated.
+PLACEMENT_DIFFICULTIES = (2, 3)
 
 
 def quiz_idnumber(role, suffix):
@@ -248,13 +253,9 @@ def _paragraphs(lines):
     return "".join(f"<p>{_inline(block)}</p>" for block in blocks)
 
 
-def render_lesson(lesson, kc, layout=LAYOUT_DIMENSION):
-    """HTML for one lesson page. Self-check answers stay hidden until opened.
-
-    Only the closing pointer depends on the layout: the next activity is the
-    unit's mixed practice quiz (``dimension``) or this KC's own practice and
-    check quizzes (``kc``).
-    """
+def render_lesson(lesson, kc):
+    """HTML for one lesson page. Self-check answers stay hidden until opened;
+    the page ends by pointing at this KC's practice and check quizzes."""
     sections = lesson["sections"]
     parts = [f"<p><em>Learning goal:</em> {_inline(kc['learning_objective'])}</p>"]
     video = lesson["video"]
@@ -279,16 +280,10 @@ def render_lesson(lesson, kc, layout=LAYOUT_DIMENSION):
             f"{_inline(answer)}</details></li>"
         )
     parts.append(f"<h3>Try it</h3><ol>{''.join(checks)}</ol>")
-    if layout == LAYOUT_KC:
-        parts.append(
-            "<p>Next, try the short practice quiz on this point as often as you "
-            "like, then take its check quiz.</p>"
-        )
-    else:
-        parts.append(
-            "<p>When you feel ready, practise this point in the unit's "
-            f"{_inline(kc['dimension'])} practice quiz.</p>"
-        )
+    parts.append(
+        "<p>Next, try the short practice quiz on this point as often as you "
+        "like, then take its check quiz.</p>"
+    )
     return "".join(parts)
 
 
@@ -361,7 +356,7 @@ def _question_problems(question, known):
 
 
 def _pool_problems(catalog, questions, pool):
-    """Layout ``kc``: the practice pool feeds practice, check-in, review and
+    """Layout ``kc``: the practice pool feeds practice, placement, review and
     challenge quizzes through random slots, so it must never show a check
     question and must hold every difficulty for every KC."""
     problems = []
@@ -407,13 +402,12 @@ def _pool_problems(catalog, questions, pool):
     return problems
 
 
-def validate(catalog, questions, lessons=None, layout=LAYOUT_DIMENSION, pool=None):
+def validate(catalog, questions, lessons=None, pool=None):
     """Return a list of problems; an empty list means the content is usable.
 
-    ``lessons`` is checked when given (``build_spec`` always gives it). With
-    ``layout="kc"`` a KC's questions form its whole check quiz, so a KC may
-    have at most ``MAX_QUESTIONS_PER_KC`` of them, and ``pool`` (when given;
-    ``build_spec`` gives it for that layout) is checked by ``_pool_problems``.
+    ``lessons`` and ``pool`` are checked when given (``build_spec`` always
+    gives both). A KC's questions form its whole check quiz, so a KC may have
+    at most ``MAX_QUESTIONS_PER_KC`` of them.
     """
     problems = []
     kc_ids = [kc["kc_id"] for kc in catalog]
@@ -458,12 +452,12 @@ def validate(catalog, questions, lessons=None, layout=LAYOUT_DIMENSION, pool=Non
             problems.append(
                 f"{kc_id}: {count} question(s), need at least {MIN_QUESTIONS_PER_KC}"
             )
-        if layout == LAYOUT_KC and count > MAX_QUESTIONS_PER_KC:
+        if count > MAX_QUESTIONS_PER_KC:
             problems.append(
                 f"{kc_id}: {count} questions, a one-KC quiz takes at most "
                 f"{MAX_QUESTIONS_PER_KC}"
             )
-    if layout == LAYOUT_KC and pool is not None:
+    if pool is not None:
         problems.extend(_pool_problems(catalog, questions, pool))
     if lessons is not None:
         problems.extend(_lesson_problems(catalog, lessons))
@@ -532,18 +526,26 @@ def _kc_layout(catalog, check_names):
             "slots": [],  # random questions: one per slot
             "pass_fraction": None,  # None: no pass mark, complete on any grade
             "max_attempts": 0,  # 0: unlimited
+            "gates_unit": False,  # True: the unit's other activities wait for it
             **settings,
         }
 
     quizzes, sections = [], []
     for unit, unit_name in units:
         kc_ids = [kc["kc_id"] for kc in catalog if _unit_number(kc["unit"]) == unit]
-        checkin = quiz(
-            ROLE_CHECKIN, f"U{unit}", f"Unit {unit} check-in", unit, kc_ids,
-            slots=random_slots(kc_ids, [TAG_POOL]), max_attempts=1,
+        placement = quiz(
+            ROLE_PLACEMENT, f"U{unit}", f"Unit {unit} placement", unit, kc_ids,
+            slots=[
+                {"kc_id": kc_id, "tags": [TAG_POOL, difficulty_tag(level)]}
+                for kc_id in kc_ids
+                for level in PLACEMENT_DIFFICULTIES
+            ],
+            max_attempts=1,
+            # Every other activity of the unit waits for this quiz.
+            gates_unit=True,
         )
-        quizzes.append(checkin)
-        items = [{"type": "overview"}, {"type": "quiz", "idnumber": checkin["idnumber"]}]
+        quizzes.append(placement)
+        items = [{"type": "overview"}, {"type": "quiz", "idnumber": placement["idnumber"]}]
         for kc_id in kc_ids:
             name = by_id[kc_id]["kc_name"]
             practice = quiz(
@@ -590,28 +592,23 @@ def _kc_layout(catalog, check_names):
 
 
 def build_spec(course_dir=COURSE_DIR, layout=DEFAULT_LAYOUT):
-    """Validated course specification for ``php/build_course.php``.
-
-    Layout ``dimension`` (course 10) keeps exactly the keys and values it had
-    before difficulty, CEFR levels and quiz roles existed; layout ``kc`` adds
-    them (``questions[].difficulty/item_set/tags``, ``kcs[].cefr``,
-    ``quizzes`` and ``sections``).
-    """
+    """Validated course specification for ``php/build_course.php`` (layout
+    ``kc``: questions with difficulty, item set and tags, KCs with CEFR level,
+    ``quizzes`` and ``sections``)."""
     if layout not in LAYOUTS:
         raise ValueError(f"Unknown course layout {layout!r}; use one of {LAYOUTS}")
-    fullname, shortname = COURSES[layout]
+    fullname, shortname = COURSE_FULLNAME, KC_COURSE_SHORTNAME
     catalog, questions = load_catalog(course_dir), load_questions(course_dir)
     lessons = load_lessons(course_dir)
-    pool = load_pool(course_dir) if layout == LAYOUT_KC else None
-    problems = validate(catalog, questions, lessons, layout=layout, pool=pool)
+    pool = load_pool(course_dir)
+    problems = validate(catalog, questions, lessons, pool=pool)
     if problems:
         raise ValueError("Course content is invalid:\n  " + "\n  ".join(problems))
     units = sorted({(_unit_number(kc["unit"]), kc["unit_name"]) for kc in catalog})
     by_id = {kc["kc_id"]: kc for kc in catalog}
-    is_kc = layout == LAYOUT_KC
 
     spec_questions, check_names = [], {}
-    for item_set, letter, source in ((CHECK_SET, "Q", questions), (POOL_SET, "P", pool or [])):
+    for item_set, letter, source in ((CHECK_SET, "Q", questions), (POOL_SET, "P", pool)):
         counters = {}
         for question in source:
             kc_id = question["kc_id"]
@@ -622,19 +619,18 @@ def build_spec(course_dir=COURSE_DIR, layout=DEFAULT_LAYOUT):
                 "stem": question["stem"],
                 "options": question["options"],
             }
-            if is_kc:
-                difficulty = int(question["difficulty"])
-                entry.update(
-                    difficulty=difficulty,
-                    item_set=item_set,
-                    tags=[
-                        TAG_CHECK if item_set == CHECK_SET else TAG_POOL,
-                        difficulty_tag(difficulty),
-                        cefr_tag(by_id[kc_id]["cefr_level"]),
-                    ],
-                )
-                if item_set == CHECK_SET:
-                    check_names.setdefault(kc_id, []).append(entry["name"])
+            difficulty = int(question["difficulty"])
+            entry.update(
+                difficulty=difficulty,
+                item_set=item_set,
+                tags=[
+                    TAG_CHECK if item_set == CHECK_SET else TAG_POOL,
+                    difficulty_tag(difficulty),
+                    cefr_tag(by_id[kc_id]["cefr_level"]),
+                ],
+            )
+            if item_set == CHECK_SET:
+                check_names.setdefault(kc_id, []).append(entry["name"])
             spec_questions.append(entry)
 
     kcs = []
@@ -645,9 +641,8 @@ def build_spec(course_dir=COURSE_DIR, layout=DEFAULT_LAYOUT):
             "dimension": kc["dimension"],
             "name": kc["kc_name"],
             "objective": kc["learning_objective"],
+            "cefr": kc["cefr_level"],
         }
-        if is_kc:
-            entry["cefr"] = kc["cefr_level"]
         kcs.append(entry)
 
     spec = {
@@ -663,17 +658,16 @@ def build_spec(course_dir=COURSE_DIR, layout=DEFAULT_LAYOUT):
             {
                 "kc_id": lesson["kc_id"],
                 "video": lesson["video"],
-                "html": render_lesson(lesson, by_id[lesson["kc_id"]], layout),
+                "html": render_lesson(lesson, by_id[lesson["kc_id"]]),
             }
             for lesson in lessons
         ],
         "pass_fraction": PASS_FRACTION,
     }
-    if is_kc:
-        spec["quizzes"], spec["sections"] = _kc_layout(catalog, check_names)
-        spec["question_tags"] = {
-            "check": TAG_CHECK,
-            "pool": TAG_POOL,
-            "difficulty": {str(level): difficulty_tag(level) for level in DIFFICULTY_LEVELS},
-        }
+    spec["quizzes"], spec["sections"] = _kc_layout(catalog, check_names)
+    spec["question_tags"] = {
+        "check": TAG_CHECK,
+        "pool": TAG_POOL,
+        "difficulty": {str(level): difficulty_tag(level) for level in DIFFICULTY_LEVELS},
+    }
     return spec

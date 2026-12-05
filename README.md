@@ -69,8 +69,8 @@ defines its KCs with Moodle's own authoring tools, which the collector reads:
   lesson. A course that does not use competencies may give the activity the
   `kc_id` as its course-module ID number instead;
 - a **quiz's role** is the prefix of its course-module ID number (`CHECK-`,
-  `PRACTICE-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`); a quiz without one is a
-  check quiz;
+  `PRACTICE-`, `PLACEMENT-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`); a quiz
+  without one is a check quiz;
 - optional **question tags** (`ml-difficulty-N`, `ml-cefr-xx`,
   `ml-check`/`ml-pool`) carry authored difficulty and level.
 
@@ -80,7 +80,7 @@ activity = one KC**:
 
 | Per unit | Per KC | At the end |
 | --- | --- | --- |
-| a **check-in** before teaching (one question per KC) and, from the second unit, a **review** of earlier KCs | a **lesson**, a **practice** quiz (random questions, no pass mark) and a **check** quiz on that KC alone | a **challenge** quiz per KC (hard questions) |
+| a mandatory **placement** before teaching (a medium and a hard question per KC; a KC answered right twice skips its lesson and practice and goes to its check) and, from the second unit, a **review** of earlier KCs | a **lesson**, a **practice** quiz (random questions, no pass mark) and a **check** quiz on that KC alone | a **challenge** quiz per KC (hard questions) |
 
 In this design a failed check points at exactly one KC, so "revise what?"
 has a direct answer. Knowledge estimation works per question in any layout,
@@ -106,8 +106,9 @@ Details: [learner_model/docs/mapping_documentation.md](learner_model/docs/mappin
    probabilities are then rescaled (temperature scaling).
 
 A trained model, and fitted parameters, score only the learner population and
-the question mapping they were trained on; everyone else gets default BKT. A
-placement before the first activity is future work.
+the question mapping they were trained on; everyone else gets default BKT. The
+unit placement quizzes give every learner evidence on a unit's KCs before
+its first lesson.
 [knowledge_engine/README.md](knowledge_engine/README.md)
 
 The choice of AKT is justified separately, by a benchmark of five deep models

@@ -1,6 +1,6 @@
 """Set up the local Moodle test instance.
 
-python -m moodle_setup build-course       create the English course (--layout kc|dimension)
+python -m moodle_setup build-course       create the English course (layout kc)
 python -m moodle_setup simulate-learners  add simulated learners and attempts
 python -m moodle_setup remove-simulated   delete the simulated learners
 python -m moodle_setup check-content      validate the course content only
@@ -25,20 +25,8 @@ def _write_temp_json(payload, name):
     return path
 
 
-# php/build_course.php reads spec["quizzes"] and spec["sections"] (quiz roles,
-# random pool slots, question tags). Kept as a switch so a spec with quizzes is
-# never sent to a build script that would ignore them.
-BUILD_SUPPORTS_QUIZ_ROLES = True
-
-
 def build_course(args):
     spec = content.build_spec(layout=args.layout)
-    if "quizzes" in spec and not BUILD_SUPPORTS_QUIZ_ROLES:
-        raise SystemExit(
-            f"Layout {args.layout} now has practice, check-in, review and challenge "
-            "quizzes, but php/build_course.php cannot build them yet. Nothing was "
-            "changed in Moodle. Use `check-content --layout kc` to validate the content."
-        )
     remote = docker.copy_in(_write_temp_json(spec, "course_spec.json"))
     result = docker.run_php(
         "build_course.php", remote, *(["--rebuild"] if args.rebuild else [])
@@ -184,9 +172,9 @@ def _layout_option(parser):
         "--layout",
         choices=content.LAYOUTS,
         default=content.DEFAULT_LAYOUT,
-        help="kc: one lesson + one 4-5 question check quiz per KC, KCs attached as "
-        f"competencies (course {content.KC_COURSE_SHORTNAME}, default); dimension: one "
-        f"quiz per unit and dimension (course {content.COURSE_SHORTNAME}, course 10)",
+        help="kc (the only layout): per unit a placement quiz; per KC a lesson, a practice "
+        f"and a 4-5 question check quiz, KCs attached as competencies (course "
+        f"{content.KC_COURSE_SHORTNAME})",
     )
 
 
@@ -194,8 +182,7 @@ def _shortname_option(parser):
     parser.add_argument(
         "--shortname",
         default=content.KC_COURSE_SHORTNAME,
-        help=f"course to work on (default {content.KC_COURSE_SHORTNAME}; "
-        f"plans of course 10 need {content.COURSE_SHORTNAME})",
+        help=f"course to work on (default {content.KC_COURSE_SHORTNAME})",
     )
 
 

@@ -116,7 +116,7 @@ def test_collect_writes_catalog_question_map_and_topic_links(monkeypatch):
         "question_metadata.csv",
     }
     assert written["kc_mapping_report.json"]["activity_kc_source"] == "course_module_idnumber"
-    # Untagged questions (course 10 style) get metadata rows with empty labels.
+    # Untagged questions (a course without tags) get metadata rows with empty labels.
     metadata = written["question_metadata.csv"][0]
     assert [row["question_bank_entry_id"] for row in metadata] == [
         row["question_bank_entry_id"] for row in question_map
@@ -299,7 +299,7 @@ def test_quiz_role_comes_from_the_id_number_prefix():
     assert role("CHECKIN-U3", "quiz") == "checkin"
     assert role("REVIEW-U3", "quiz") == "review"
     assert role("CHALLENGE-KC001", "quiz") == "challenge"
-    # Course 10 style: no or unknown ID number is a check quiz; pages have no role.
+    # A course without roles: no or unknown ID number is a check quiz; pages have no role.
     assert role("", "quiz") == role(None, "quiz") == role("KC001", "quiz") == "check"
     assert role("PRACTICE-KC001", "page") == ""
 
