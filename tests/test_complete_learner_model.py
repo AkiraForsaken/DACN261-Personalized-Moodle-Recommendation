@@ -429,10 +429,13 @@ def test_phase_one_cold_start_prior_is_not_flagged_as_a_concern():
         "predicted_correctness": 0.445,
     }
     prior = identify_weak_areas(pd.DataFrame([{**state, "estimator_phase": 1}]), "g").iloc[0]
+    fitted = identify_weak_areas(pd.DataFrame([{**state, "estimator_phase": 2}]), "g").iloc[0]
     trained = identify_weak_areas(pd.DataFrame([{**state, "estimator_phase": 3}]), "g").iloc[0]
 
     assert prior["concern_status"] == "insufficient_evidence"
     assert "shared" in prior["reason"]
+    # Fitted BKT's prior is also one value per KC for every new learner.
+    assert fitted["concern_status"] == "insufficient_evidence"
     assert trained["concern_status"] == "prediction_based_concern"
 
 

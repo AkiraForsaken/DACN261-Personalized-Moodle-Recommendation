@@ -67,7 +67,7 @@ def _classify(attempts, observed, predicted, is_shared_prior=False):
     if is_shared_prior:
         return (
             "insufficient_evidence",
-            "No answers on this KC yet; the estimate is the cold-start prior shared "
+            "No answers on this KC yet; the estimate is the BKT prior shared "
             "by every new learner, not a signal about this learner",
         )
     if predicted is not None and predicted < LOW_PREDICTED_CORRECTNESS:
@@ -111,7 +111,7 @@ def identify_weak_areas(
             attempts == 0
             and phase is not None
             and not pd.isna(phase)
-            and int(phase) == 1
+            and int(phase) in (1, 2)
         )
         concern_status, reason = _classify(
             attempts, observed, predicted, is_shared_prior

@@ -65,6 +65,23 @@ def fitted_bkt_params(active_model, population, mapping_version, kt_dir):
     return bkt.load_fitted_params(path) if path.is_file() else None
 
 
+def bkt_stage(active_model, population, mapping_version, force_estimator=None):
+    """The stage (``estimator_phase``) of BKT rows for one population.
+
+    2 (trained) when training ran on this population and question mapping, so
+    its BKT is fitted BKT, or default BKT because fitting did not raise the
+    held-out AUC. 1 (cold start) otherwise: no training yet, another population
+    (real accounts in a course trained on simulated learners), a changed
+    mapping, or default BKT requested explicitly.
+    """
+    trained = (
+        int(active_model.get("phase") or 1) >= 2
+        and active_model.get("training_population") == population
+        and active_model.get("mapping_version") == mapping_version
+    )
+    return 2 if trained and force_estimator is None else 1
+
+
 def _decide(active_model, populations, mapping_version, force_estimator):
     """``{population: (estimator, reason)}`` for every population present."""
     if force_estimator is not None and force_estimator not in ESTIMATORS:
@@ -178,17 +195,19 @@ def estimate(
                 else fitted_bkt_params(active, bkt_population, mapping_version, course_kt)
             )
             fitted_used[bkt_population] = fitted is not None
-            frames.append(
-                bkt.estimate_states(
-                    events[events["learner_id"].astype(str).isin(members)],
-                    catalog,
-                    members,
-                    inference_timestamp,
-                    as_of=as_of_iso,
-                    mapping_version=mapping_version,
-                    params_by_kc=fitted,
-                )
+            bkt_states = bkt.estimate_states(
+                events[events["learner_id"].astype(str).isin(members)],
+                catalog,
+                members,
+                inference_timestamp,
+                as_of=as_of_iso,
+                mapping_version=mapping_version,
+                params_by_kc=fitted,
             )
+            bkt_states["estimator_phase"] = bkt_stage(
+                active, bkt_population, mapping_version, force_estimator
+            )
+            frames.append(bkt_states)
 
     frames = [frame for frame in frames if len(frame)] or frames[:1]
     if len(frames) == 1:

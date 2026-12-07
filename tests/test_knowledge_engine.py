@@ -317,6 +317,41 @@ def test_real_learner_in_a_mixed_cohort_is_not_scored_by_the_simulated_model(
     ]
 
 
+def test_trained_bkt_rows_carry_the_trained_stage_only_for_their_population(tmp_path):
+    """Fitted BKT on simulated learners: stage 2 for them, cold start (1) for
+    the real account, which keeps default BKT."""
+    data_dir = _mixed_course_dir(tmp_path / "data")
+    kt_dir = tmp_path / "kt"
+    (kt_dir / "artifacts").mkdir(parents=True)
+    (kt_dir / "artifacts" / "bkt_fitted.json").write_text(json.dumps({
+        "params_by_kc": {"KC-G1": {"p_init": 0.5, "p_learn": 0.1, "p_slip": 0.1,
+                                   "p_guess": 0.2, "p_forget": 0.0}}
+    }))
+    active = tmp_path / "active.json"
+    active.write_text(json.dumps({
+        "phase": 2, "estimator": "bkt_fitted",
+        "training_population": config.SIMULATED_POPULATION,
+        "mapping_version": "map-1", "bkt_parameters_file": "artifacts/bkt_fitted.json",
+        "reason": "AKT not promoted; fitted BKT beats default BKT",
+    }))
+
+    states = estimate(data_dir, tmp_path / "states", active_model_file=active, kt_dir=kt_dir)
+    by_learner = states.groupby("learner_id")["estimator_phase"].unique()
+    assert list(by_learner["7"]) == [1]
+    assert list(by_learner["8"]) == [2] and list(by_learner["9"]) == [2]
+    simulated = states[states["learner_id"].eq("8")]
+    assert simulated["model_version"].eq(bkt.FITTED_MODEL_VERSION).all()
+    manifest = json.loads((tmp_path / "states" / config.MANIFEST_FILE_NAME).read_text())
+    assert manifest["by_population"][config.SIMULATED_POPULATION]["estimator"] == "bkt_fitted"
+    assert manifest["by_population"][config.SIMULATED_POPULATION]["estimator_phase"] == 2
+    assert manifest["by_population"][config.MOODLE_POPULATION]["estimator_phase"] == 1
+
+    # Default BKT requested explicitly (the offline replay): cold start for all.
+    forced = estimate(data_dir, tmp_path / "forced", active_model_file=active,
+                      kt_dir=kt_dir, force_estimator="bkt")
+    assert forced["estimator_phase"].eq(1).all()
+
+
 def test_bkt_can_be_forced_over_a_promoted_model(tmp_path, monkeypatch):
     def fail(*_args, **_kwargs):
         raise AssertionError("the deep model must not run when BKT is forced")
