@@ -10,7 +10,9 @@ and the experiment notebooks read that copy:
   accounts on a development site are developer test accounts; the promotion
   gate already trains on one population only, and now the replay does too.
 * ``kt/`` and ``knowledge/``: the trained models, their saved predictions and
-  the promotion decision, unchanged.
+  the promotion decision, unchanged. Not ``knowledge/knowledge_states/``: it
+  also holds the real accounts, and the experiments re-estimate the states
+  from ``data/`` (``knowledge-engine.py estimate`` writes them again).
 
 The copy is marked ``offline_only``, so the Moodle bundle refuses it and it can
 never be imported into Moodle.
@@ -31,6 +33,8 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 COPIED_DIRS = ("kt", "knowledge")
+# Regenerated from data/ by every estimate; the live copy holds real accounts.
+NOT_COPIED = ("knowledge_states",)
 
 
 def _sha256(path: Path) -> str:
@@ -64,18 +68,7 @@ def freeze(course: int, from_site: str = "local", to_site: str = "frozen") -> Pa
         if path.is_file():
             shutil.copy2(path, target / "data" / path.name)
     for name in COPIED_DIRS:
-        shutil.copytree(source / name, target / name)
-    # The knowledge states of the live workspace also hold the real accounts
-    # (kt/ is trained on one population and keeps its own learner indices).
-    for name in ("knowledge",):
-        for path in sorted((target / name).rglob("*.csv")):
-            header = pd.read_csv(path, nrows=0)
-            if "learner_id" not in header.columns:
-                continue
-            frame = pd.read_csv(path, low_memory=False, dtype={"learner_id": str})
-            kept = frame[frame["learner_id"].isin(simulated)]
-            rows[str(path.relative_to(target))] = {"kept": len(kept), "dropped": len(frame) - len(kept)}
-            kept.to_csv(path, index=False)
+        shutil.copytree(source / name, target / name, ignore=shutil.ignore_patterns(*NOT_COPIED))
     simulation_file = target / "data" / "simulation_manifest.json"
     if simulation_file.is_file():
         simulation = json.loads(simulation_file.read_text())

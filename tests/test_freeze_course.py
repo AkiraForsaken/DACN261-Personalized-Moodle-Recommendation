@@ -31,8 +31,10 @@ def test_the_frozen_copy_drops_real_learners_everywhere(tmp_path, monkeypatch):
     monkeypatch.setattr(freeze_course, "ROOT", tmp_path)
     _workspace(tmp_path)
     target = freeze_course.freeze(99)
-    states = pd.read_csv(target / "knowledge" / "knowledge_states" / "learner_kc_state.csv", dtype=str)
-    assert states["learner_id"].tolist() == ["8"]
+    # The live knowledge states (which hold real accounts) are not copied:
+    # the experiments re-estimate them from data/.
+    assert not (target / "knowledge" / "knowledge_states").exists()
+    assert (target / "knowledge" / "active_model.json").is_file()
     events = pd.read_csv(target / "data" / "question_answer_events.csv", dtype=str)
     assert events["learner_id"].tolist() == ["8"]
     simulation = json.loads((target / "data" / "simulation_manifest.json").read_text())
