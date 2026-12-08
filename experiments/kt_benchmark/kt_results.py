@@ -90,9 +90,10 @@ def reliability(pa: pd.DataFrame, models: list[str], bins: int = 10):
     for m in models:
         b = np.clip(np.digitize(pa[m], edges) - 1, 0, bins - 1)
         g = pa.assign(b=b).groupby("b").agg(pred=(m, "mean"), obs=("y", "mean"), n=("y", "size"))
-        g = g[g["n"] >= 30]
-        ax.plot(g["pred"], g["obs"], marker="o", ms=3, label=LABEL.get(m, m))
+        # ECE over every bin (as hardening.py computes it); the plot hides bins of < 30 answers.
         ece = float((g["n"] * (g["pred"] - g["obs"]).abs()).sum() / g["n"].sum())
+        shown = g[g["n"] >= 30]
+        ax.plot(shown["pred"], shown["obs"], marker="o", ms=3, label=LABEL.get(m, m))
         rows.append({"model": LABEL.get(m, m), "ECE (10 bins)": round(ece, 4)})
     ax.set(xlabel="mean predicted P(correct)", ylabel="observed correct rate",
            title="Reliability (test fold, mean of 3 seeds)", xlim=(0, 1), ylim=(0, 1))

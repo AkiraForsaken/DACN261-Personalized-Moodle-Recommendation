@@ -102,6 +102,7 @@ def unpadded(row):
 
 
 def _logit(p):
+    p = np.clip(p, EPS, 1 - EPS)  # a rate of 0 or 1 would give -inf / inf
     return np.log(p / (1 - p))
 
 
@@ -186,7 +187,10 @@ def build_predictors(data_cfg: dict, pred_dir: Path, models):
 
     def target_table(rows, with_bkt=False):
         y, X, learner, b_def, b_fit, K = [], [], [], [], [], []
-        for li, (_, row) in enumerate(rows.iterrows()):
+        id_column = "learner_id" if "learner_id" in rows.columns else "uid"
+        for _, row in rows.iterrows():
+            # One learner can span several windows (rows): keep the learner, not the row.
+            li = str(row[id_column])
             q, c, r = unpadded(row)
             csum = np.cumsum(r)
             if with_bkt:
@@ -256,7 +260,7 @@ def build_predictors(data_cfg: dict, pred_dir: Path, models):
         predictors[label] = np.mean(probs, axis=0)
 
     fitted_summary = pd.DataFrame([{"kc": k, **vars(v)} for k, v in bkt_fitted.items()])
-    return y_test, learner_test, len(te), predictors, seed_counts, fitted_summary
+    return y_test, learner_test, int(pd.unique(learner_test).size), predictors, seed_counts, fitted_summary
 
 
 def main() -> None:
@@ -302,12 +306,14 @@ def main() -> None:
         )
     metrics_table = pd.DataFrame(metric_rows)
 
-    idx_by_learner = [np.flatnonzero(learner == i) for i in range(n_learners)]
+    idx_by_learner = [np.flatnonzero(learner == i) for i in pd.unique(learner)]
     rng = np.random.RandomState(BOOT_SEED)
-    boot = {name: np.empty(args.n_boot) for name in predictors}
+    boot = {name: np.full(args.n_boot, np.nan) for name in predictors}
     for b in range(args.n_boot):
         pick = rng.randint(0, n_learners, n_learners)
         ix = np.concatenate([idx_by_learner[i] for i in pick])
+        if y[ix].min() == y[ix].max():
+            continue  # one class only: AUC undefined, the draw is left out
         for name, p in predictors.items():
             boot[name][b] = roc_auc_score(y[ix], p[ix])
 
@@ -316,8 +322,8 @@ def main() -> None:
             {
                 "predictor": n,
                 "AUC": round(roc_auc_score(y, predictors[n]), 4),
-                "CI95_low": round(float(np.percentile(boot[n], 2.5)), 4),
-                "CI95_high": round(float(np.percentile(boot[n], 97.5)), 4),
+                "CI95_low": round(float(np.nanpercentile(boot[n], 2.5)), 4),
+                "CI95_high": round(float(np.nanpercentile(boot[n], 97.5)), 4),
             }
             for n in predictors
         ]
@@ -337,16 +343,16 @@ def main() -> None:
             {
                 "A - B": f"{na.split(' (')[0]} - {nb.split(' (')[0]}",
                 "AUC diff": round(point, 4),
-                "CI95_low": round(float(np.percentile(d, 2.5)), 4),
-                "CI95_high": round(float(np.percentile(d, 97.5)), 4),
-                "P(A>B)": round(float((d > 0).mean()), 3),
+                "CI95_low": round(float(np.nanpercentile(d, 2.5)), 4),
+                "CI95_high": round(float(np.nanpercentile(d, 97.5)), 4),
+                "P(A>B)": round(float((d[~np.isnan(d)] > 0).mean()), 3),
             }
         )
     pairs_table = pd.DataFrame(pair_rows)
 
     report = (
         f"# Hardening report: `{args.dataset_name}` (test split)\n\n"
-        f"- Test learners: {n_learners}; targets: {len(y):,} (every answer except each learner's first)\n"
+        f"- Test learners: {n_learners}; targets: {len(y):,} (every answer except the first of each learner's window)\n"
         f"- Deep-KT predictions averaged over seeds: {seed_counts}\n"
         f"- Bootstrap: {args.n_boot} resamples of test learners (percentile 95% intervals); "
         "test-learner sampling noise only, not split-to-split or seed variance.\n"
