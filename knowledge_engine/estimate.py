@@ -62,7 +62,14 @@ def fitted_bkt_params(active_model, population, mapping_version, kt_dir):
     ):
         return None
     path = Path(kt_dir) / relative
-    return bkt.load_fitted_params(path) if path.is_file() else None
+    if not path.is_file():
+        # The decision record says fitted BKT is in charge: scoring these
+        # learners with default BKT while reporting stage 2 would be silent.
+        raise FileNotFoundError(
+            f"active_model.json names fitted BKT parameters {relative!r}, "
+            f"but {path} is missing; retrain or restore the course's kt/ folder"
+        )
+    return bkt.load_fitted_params(path)
 
 
 def bkt_stage(active_model, population, mapping_version, force_estimator=None):
@@ -160,9 +167,13 @@ def estimate(
             as_of=as_of_iso,
             mapping_version=mapping_version,
         )
-        # The export scores every learner in the directory; keep only those
-        # whose population the model was promoted for.
-        keep = deep_states["learner_id"].map(population).isin(deep_populations)
+        # The export scores every learner of the model's training split too;
+        # keep only the learners of this export (a per-learner refresh, an
+        # ``as_of`` cutoff) whose population the model was promoted for.
+        current = set(map(str, learner_ids))
+        keep = deep_states["learner_id"].astype(str).isin(current) & deep_states[
+            "learner_id"
+        ].map(population).isin(deep_populations)
         deep_states = deep_states.loc[keep].copy()
         temperature = (active.get("calibration") or {}).get("temperature")
         if temperature:

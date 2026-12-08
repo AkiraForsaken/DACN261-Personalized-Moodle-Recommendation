@@ -504,3 +504,63 @@ def test_simulator_can_reuse_a_real_course_catalog(tmp_path):
     assert set(events["kc_id"]) <= {"KC-G1", "KC-V1"}
     assert set(events["item_id"]) <= {"moodle-qbe:10", "moodle-qbe:11", "moodle-qbe:20"}
     assert events["mapping_version"].eq("qcat-abc").all()
+
+
+def test_simulator_never_deletes_a_moodle_export_that_holds_simulated_accounts(tmp_path):
+    """The collector writes its own simulation_manifest.json into an export
+    with SIM- accounts; that file must not count as the simulator's mark."""
+    export = _course_dir(tmp_path / "export", events=[("7", 1, "KC-G1", 100, 1)])
+    (export / "simulation_manifest.json").write_text(json.dumps({"simulated": True, "cohort": "mixed"}))
+    (export / "collection_manifest.json").write_text("{}")
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        simulator.simulate(export, n_learners=5)
+    assert (export / "collection_manifest.json").exists()
+    # Its own output is still replaced on a rerun.
+    simulator.simulate(tmp_path / "sim", n_learners=5, seed=1)
+    simulator.simulate(tmp_path / "sim", n_learners=6, seed=1)
+    assert json.loads((tmp_path / "sim" / "simulation_manifest.json").read_text())["course_source"]
+
+
+def test_a_promoted_model_scores_only_the_learners_of_this_export(tmp_path, monkeypatch):
+    """A per-learner refresh holds one learner; the deep export also scores the
+    rest of its training split, which must not leak into the states."""
+    data_dir = _course_dir(tmp_path / "one", events=[("8", 1, "KC-G1", 100, 0)], roster=("8",))
+    pd.DataFrame({"learner_id": ["8"], "course_id": 2, "enrol_start_unix": 0,
+                  "enrol_end_unix": 0, "is_simulated": [1]}).to_csv(
+        data_dir / "learner_roster.csv", index=False)
+    (data_dir / config.SIMULATION_MANIFEST_NAME).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(deep, "estimate_states", _fake_deep_states)
+
+    states = estimate(data_dir, tmp_path / "states", active_model_file=_promoted(tmp_path))
+    assert set(states["learner_id"]) == {"8"}
+
+
+def test_a_missing_fitted_bkt_file_fails_instead_of_falling_back_silently(tmp_path):
+    active = tmp_path / "active.json"
+    active.write_text(json.dumps({
+        "phase": 2, "estimator": "bkt_fitted",
+        "training_population": config.SIMULATED_POPULATION,
+        "mapping_version": "map-1", "bkt_parameters_file": "artifacts/bkt_fitted.json",
+    }))
+    with pytest.raises(FileNotFoundError, match="bkt_fitted.json"):
+        estimate(_mixed_course_dir(tmp_path / "data"), tmp_path / "states",
+                 active_model_file=active, kt_dir=tmp_path / "kt")
+
+
+def test_an_unready_run_on_real_learners_keeps_the_trained_record_and_reports_no_ceiling(tmp_path):
+    data_dir = _mixed_course_dir(tmp_path / "data")
+    (data_dir / config.SIMULATION_MANIFEST_NAME).write_text(json.dumps({"ceiling_auc": 0.8}))
+    active = tmp_path / "active.json"
+    trained = {"phase": 2, "estimator": "bkt_fitted", "mapping_version": "map-1",
+               "training_population": config.SIMULATED_POPULATION}
+    active.write_text(json.dumps(trained))
+    with pytest.raises(ValueError, match="kept unchanged"):
+        phase.train(data_dir, active, tmp_path / "kt", population=config.MOODLE_POPULATION)
+    assert json.loads(active.read_text()) == trained
+
+    fresh = tmp_path / "fresh.json"
+    record = phase.train(data_dir, fresh, tmp_path / "kt", population=config.MOODLE_POPULATION)
+    assert record["phase"] == 1 and record["oracle_auc_all_answers"] is None
+    simulated = phase.train(data_dir, tmp_path / "sim.json", tmp_path / "kt",
+                            population=config.SIMULATED_POPULATION)
+    assert simulated["oracle_auc_all_answers"] == 0.8

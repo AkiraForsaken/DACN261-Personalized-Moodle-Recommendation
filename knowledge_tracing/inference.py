@@ -97,6 +97,12 @@ def load_selected_model(device: str | None = None, dataset_name: str = DATASET_N
     model.load_state_dict(state)
     model.to(target_device)
     model.eval()
+    # pyKT's AKT builds its attention masks on a module-level ``device`` chosen
+    # at import time (CUDA when present); keep it on the model's device, or a
+    # CPU run on a GPU machine fails at the first forward pass.
+    import pykt.models.akt as pykt_akt
+
+    pykt_akt.device = torch.device(target_device)
 
     digest = sha256_file(checkpoint)
     selection = dict(selection)

@@ -475,9 +475,28 @@ def train(
         "mapping_version": current_mapping_version(data_dir, all_events),
         "readiness": ready,
         "gate_rule": GATE_RULE,
-        "oracle_auc_all_answers": _simulator_ceiling_auc(data_dir),
+        # The generator's own AUC exists only for simulated answers; for real
+        # learners there is no such bound and none is reported.
+        "oracle_auc_all_answers": (
+            _simulator_ceiling_auc(data_dir)
+            if population == config.SIMULATED_POPULATION
+            else None
+        ),
     }
     if not ready["ready"] and not force:
+        previous = load_active_model(active_model_file)
+        if (
+            int(previous.get("phase") or 1) >= 2
+            and previous.get("training_population") not in (None, population)
+        ):
+            # One record per course: an unready run on another population
+            # must not demote the model trained on the first one.
+            raise ValueError(
+                f"{population} learners are not ready for training ("
+                + "; ".join(ready["unmet"])
+                + f"); the course's trained record for {previous['training_population']} "
+                "learners is kept unchanged"
+            )
         record.update(
             phase=1,
             estimator=BKT_MODEL_NAME,

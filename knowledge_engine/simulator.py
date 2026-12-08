@@ -23,6 +23,7 @@ The course (KCs, questions, topics) is taken from a collector export when one
 is given; otherwise a small synthetic course is generated.
 """
 
+import json
 import shutil
 from pathlib import Path
 
@@ -1065,6 +1066,29 @@ def simulate_answers(
     )
 
 
+# Written by the collector into every Moodle export; never by the simulator.
+_COLLECTOR_MANIFEST = "collection_manifest.json"
+
+
+def _written_by_simulator(directory):
+    """Did ``simulate`` write ``directory``?
+
+    The collector writes a ``simulation_manifest.json`` of its own into a
+    Moodle export that holds SIM- accounts, so the file name alone proves
+    nothing. The simulator's manifest always names its ``course_source``, and
+    a collector export always has its collection manifest.
+    """
+    directory = Path(directory)
+    marker = directory / SIMULATION_MANIFEST_NAME
+    if not marker.is_file() or (directory / _COLLECTOR_MANIFEST).exists():
+        return False
+    try:
+        manifest = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(manifest, dict) and "course_source" in manifest
+
+
 def simulate(
     output_dir=DEFAULT_SIMULATED_DIR,
     course_dir=None,
@@ -1075,10 +1099,10 @@ def simulate(
     """Write a complete simulated data directory and return its manifest."""
     output_dir = Path(output_dir)
     marker = output_dir / SIMULATION_MANIFEST_NAME
-    if (output_dir / ANSWER_EVENTS_FILE).exists() and not marker.exists():
+    if output_dir.exists() and any(output_dir.iterdir()) and not _written_by_simulator(output_dir):
         raise ValueError(
-            f"{output_dir} holds collector data without a simulation manifest; "
-            "refusing to overwrite real learner data with simulated answers."
+            f"{output_dir} is not a directory this simulator wrote (no simulator "
+            "manifest, or a Moodle collector export); refusing to overwrite it."
         )
     if course_dir is not None:
         if Path(course_dir).resolve() == output_dir.resolve():
@@ -1099,8 +1123,8 @@ def simulate(
         start_unix=start_unix,
     )
 
-    if output_dir.exists() and marker.exists():
-        shutil.rmtree(output_dir)  # only ever a directory this simulator wrote
+    if output_dir.exists() and _written_by_simulator(output_dir):
+        shutil.rmtree(output_dir)  # checked above: a directory this simulator wrote
     output_dir.mkdir(parents=True, exist_ok=True)
     catalog.to_csv(output_dir / KC_CATALOG_FILE, index=False)
     question_map.to_csv(output_dir / QUESTION_KC_MAP_FILE, index=False)
