@@ -68,10 +68,13 @@ def _mount_drive() -> None:
 def _unpack(root: Path, part: str) -> dict:
     """Unpack MyDrive/DACN261/<part>.zip into the repository (once per session)."""
     marker = root / MARKER.format(part)
-    if marker.is_file():
-        return json.loads(marker.read_text())
     _mount_drive()
     bundle = DRIVE_DIR / f"{part}.zip"
+    if marker.is_file() and bundle.is_file():
+        record = json.loads(marker.read_text())
+        # Unpacked already, unless a newer zip was uploaded since.
+        if record.get("bundle_bytes") == bundle.stat().st_size and record.get("bundle_mtime") == int(bundle.stat().st_mtime):
+            return record
     if not bundle.is_file():
         raise SystemExit(
             f"{bundle} not found. Build it locally with "
@@ -91,6 +94,8 @@ def _unpack(root: Path, part: str) -> dict:
     record = {
         "bundle": bundle.name,
         "bundle_sha256": _sha256(bundle),
+        "bundle_bytes": bundle.stat().st_size,
+        "bundle_mtime": int(bundle.stat().st_mtime),
         "built_utc": manifest.get("created_utc"),
         "built_from_commit": manifest.get("git_head"),
         "files": len(manifest.get("sha256", {})),
@@ -142,6 +147,16 @@ def setup(root: Path, part: str) -> dict:
     return env
 
 
+def ensure_pykt() -> None:
+    """On Colab, install the pinned pyKT before anything is retrained (it is not preinstalled)."""
+    if not in_colab():
+        return
+    try:
+        version("pykt-toolkit")
+    except PackageNotFoundError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pykt-toolkit==0.0.38"], check=True)
+
+
 def save_to_drive(folder: str | Path, name: str | None = None) -> Path | None:
     """Zip a folder of the repository to MyDrive/DACN261/outputs/ (Colab only)."""
     if not in_colab():
@@ -149,11 +164,15 @@ def save_to_drive(folder: str | Path, name: str | None = None) -> Path | None:
         return None
     _mount_drive()
     folder = Path(folder)
+    # Names inside the zip are relative to the repository (or to the folder's parent).
+    base = Path.cwd().resolve()
+    if not folder.resolve().is_relative_to(base):
+        base = folder.resolve().parent
     target = DRIVE_DIR / "outputs" / f"{name or folder.name}.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(folder.rglob("*")):
             if path.is_file():
-                zf.write(path, path.as_posix())
+                zf.write(path, path.resolve().relative_to(base).as_posix())
     print(f"Saved {folder} to {target} ({target.stat().st_size / 1e6:.0f} MB)")
     return target

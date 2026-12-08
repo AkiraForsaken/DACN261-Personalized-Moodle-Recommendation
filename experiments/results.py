@@ -45,7 +45,8 @@ def run(*args, check=True):
     """
     python = PY_KT if PY_KT.is_file() else Path(sys.executable)
     command = [str(python), *map(str, args)]
-    print("$", " ".join(shlex.quote(c) for c in [".venv-kt/bin/python", *map(str, args)]), flush=True)
+    shown = ".venv-kt/bin/python" if python == PY_KT else "python"
+    print("$", " ".join(shlex.quote(c) for c in [shown, *map(str, args)]), flush=True)
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0 and check:
         print(result.stdout[-3000:], result.stderr[-3000:])

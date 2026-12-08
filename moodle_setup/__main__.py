@@ -7,7 +7,9 @@ python -m moodle_setup check-content      validate the course content only
 """
 
 import argparse
+import atexit
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -20,7 +22,10 @@ from . import content, docker
 
 
 def _write_temp_json(payload, name):
-    path = Path(tempfile.mkdtemp(prefix="moodle_setup_")) / name
+    """Write ``payload`` to a temporary file, removed when the command exits."""
+    folder = Path(tempfile.mkdtemp(prefix="moodle_setup_"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    path = folder / name
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 

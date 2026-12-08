@@ -27,7 +27,7 @@
 
 Outputs: ``data/benchmarks/ednet_kt1_<N>/evaluation_fairness/`` and
 ``data/benchmarks/ednet_kt1_<N>_ablation/``. The main benchmark's
-outputs (``evaluation_pfa/``) are not touched. Benchmark only: nothing here reaches a
+outputs (``kt/artifacts/evaluation/``) are not touched. Benchmark only: nothing here reaches a
 course (knowledge_tracing/configs and artifacts are untouched).
 """
 
@@ -53,7 +53,10 @@ BENCH = ROOT / "data" / "benchmarks"
 DATASET = "ednet_kt1"
 SEEDS = (42, 43, 44)
 ALL_SIZES = (300, 1000, 2000, 5000, 10000, 20000)
+# The project's training environment when present (local), else this interpreter (Colab).
 PY = ROOT / ".venv-kt" / "bin" / "python"
+if not PY.is_file():
+    PY = Path(sys.executable)
 
 
 def parse_predictions(path):

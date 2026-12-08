@@ -312,6 +312,12 @@ def _lesson_problems(catalog, lessons):
             problems.append(f"{where}: {kc_id} lesson has unknown sections {extra}")
         if not any(line.strip() for line in sections["Explanation"]):
             problems.append(f"{where}: {kc_id} lesson has an empty explanation")
+        for name in ("Examples", "Common mistake", "Try it"):
+            stray = [line for line in sections[name] if line.strip() and not line.startswith("- ")]
+            if stray:
+                problems.append(
+                    f"{where}: {kc_id} {name} has a line that is not a '- ' item: {stray[0]!r}"
+                )
         for name in ("Examples", "Common mistake"):
             if not _bullets(sections[name]):
                 problems.append(
@@ -322,7 +328,8 @@ def _lesson_problems(catalog, lessons):
             problems.append(
                 f"{where}: {kc_id} lesson needs {MIN_TRY_IT_ITEMS}+ Try it items"
             )
-        if any("=>" not in item for item in checks):
+        if any("=>" not in item or not all(side.strip() for side in item.split("=>", 1))
+               for item in checks):
             problems.append(
                 f"{where}: {kc_id} Try it items must read 'question => answer'"
             )
@@ -418,6 +425,8 @@ def validate(catalog, questions, lessons=None, pool=None):
             problems.append(f"{kc['kc_id'] or '?'}: catalog row has an empty field")
         if kc["dimension"] not in DIMENSION_ORDER:
             problems.append(f"{kc['kc_id']}: unknown dimension {kc['dimension']!r}")
+        if not any(ch.isdigit() for ch in kc.get("unit") or ""):
+            problems.append(f"{kc['kc_id']}: unit {kc.get('unit')!r} has no number (e.g. U1)")
         if kc["cefr_level"] and kc["cefr_level"] not in CEFR_LEVELS:
             problems.append(
                 f"{kc['kc_id']}: CEFR level must be one of {list(CEFR_LEVELS)}, "

@@ -49,7 +49,7 @@ foreach ($modinfo->get_cms() as $cm) {
         $pagecms[$cm->id] = $cm;
     }
 }
-$coursequizids = array_keys($quizcms);
+$coursequizids = array_keys($quizcms) ?: [0];   // a course without quizzes: no attempt matches
 $pages = $DB->get_records_list('page', 'id', array_map(fn($cm) => $cm->instance, $pagecms) ?: [0]);
 
 /** Question id of the latest version of a question-bank entry. */
@@ -58,8 +58,8 @@ function latest_question_id(int $entryid): int {
     static $cache = [];
     if (!isset($cache[$entryid])) {
         $questionid = $DB->get_field_sql(
-            'SELECT questionid FROM {question_versions} WHERE questionbankentryid = ?
-          ORDER BY version DESC', [$entryid], IGNORE_MULTIPLE);
+            "SELECT questionid FROM {question_versions} WHERE questionbankentryid = ? AND status = 'ready'
+          ORDER BY version DESC", [$entryid], IGNORE_MULTIPLE);
         if (!$questionid) {
             cli_error("Question-bank entry {$entryid} from the plan is not in this site; run simulate-learners again.");
         }
@@ -84,9 +84,11 @@ function step_begin(): array {
 /**
  * Move what one step created to simulated time. Log rows for "started" and
  * "viewed" actions get $start, everything else $end; completion and viewed
- * rows the step touched get $end.
+ * rows the step touched get $end. Only the rows of the step's activity ($cmid)
+ * are moved: a row of another activity stamped in the future by an earlier
+ * step is never caught by the wall-clock test again.
  */
-function step_end(array $mark, int $userid, int $start, int $end): void {
+function step_end(array $mark, int $userid, int $start, int $end, int $cmid): void {
     global $DB;
     get_log_manager(true);
     $DB->execute(
@@ -98,13 +100,13 @@ function step_end(array $mark, int $userid, int $start, int $end): void {
     );
     $DB->execute(
         "UPDATE {course_modules_completion} SET timemodified = :t
-          WHERE userid = :userid AND timemodified >= :wallclock",
-        ['t' => $end, 'userid' => $userid, 'wallclock' => $mark['wallclock']]
+          WHERE userid = :userid AND coursemoduleid = :cmid AND timemodified >= :wallclock",
+        ['t' => $end, 'userid' => $userid, 'cmid' => $cmid, 'wallclock' => $mark['wallclock']]
     );
     $DB->execute(
         "UPDATE {course_modules_viewed} SET timecreated = :t
-          WHERE userid = :userid AND timecreated >= :wallclock",
-        ['t' => $start, 'userid' => $userid, 'wallclock' => $mark['wallclock']]
+          WHERE userid = :userid AND coursemoduleid = :cmid AND timecreated >= :wallclock",
+        ['t' => $start, 'userid' => $userid, 'cmid' => $cmid, 'wallclock' => $mark['wallclock']]
     );
 }
 
@@ -166,9 +168,14 @@ foreach ($learners as $position => $learner) {
             if (!isset($pagecms[$cmid])) {
                 cli_error("Page {$cmid} from the plan is not in this course; run simulate-learners again.");
             }
+            // Resuming after an interruption: a view already replayed is not replayed twice.
+            if ($DB->record_exists('logstore_standard_log', ['userid' => $user->id, 'contextinstanceid' => $cmid,
+                    'contextlevel' => CONTEXT_MODULE, 'action' => 'viewed', 'timecreated' => (int) $view['time']])) {
+                continue;
+            }
             $mark = step_begin();
             page_view($pages[$pagecms[$cmid]->instance], $course, $pagecms[$cmid], $pagecms[$cmid]->context);
-            step_end($mark, (int) $user->id, (int) $view['time'], (int) $view['time']);
+            step_end($mark, (int) $user->id, (int) $view['time'], (int) $view['time'], $cmid);
             $viewsadded++;
         }
 
@@ -251,14 +258,15 @@ foreach ($learners as $position => $learner) {
             cli_error("Quiz {$quizid} completion for {$idnumber} is {$state}, expected {$wantstate} "
                 . "(grade {$quizgrade}, pass {$gradeitem->gradepass}).");
         }
-        step_end($mark, (int) $user->id, $start, $finish);
+        step_end($mark, (int) $user->id, $start, $finish, (int) $quizcm->id);
         $attemptsadded++;
 
         // ---- optional review of the finished attempt
         if (!empty($planned['review_at'])) {
             $mark = step_begin();
             \mod_quiz\quiz_attempt::create($attempt->id)->fire_attempt_reviewed_event();
-            step_end($mark, (int) $user->id, (int) $planned['review_at'], (int) $planned['review_at']);
+            step_end($mark, (int) $user->id, (int) $planned['review_at'], (int) $planned['review_at'],
+                (int) $quizcm->id);
             $reviewsadded++;
         }
     }

@@ -16,6 +16,11 @@ class Settings:
     # How long a request with ?wait=1 blocks before answering 202 with the job.
     wait_seconds: float = 120.0
 
+    def __post_init__(self):
+        # Every way of building the settings, not only from_env, refuses a weak token.
+        if len((self.api_token or "").strip()) < MIN_TOKEN_LENGTH:
+            raise RuntimeError(f"API_TOKEN must be at least {MIN_TOKEN_LENGTH} characters")
+
     @classmethod
     def from_env(cls):
         token = os.getenv("API_TOKEN", "").strip()

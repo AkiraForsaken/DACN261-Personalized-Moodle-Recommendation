@@ -19,6 +19,11 @@ observational: learners who come back after a month differ in other ways too
 (motivation, what they did elsewhere), so this shows an association, not that
 the break causes the drop. On simulated learners it describes the simulator's
 built-in forgetting (half-life about 30 days).
+
+Answers submitted together (one multi-question bundle, gap 0 s) fall into the
+first group although they are not a return to the KC. ``same_time`` in the JSON
+reports how many there are and the first group without them, so the size of
+that mixing is visible; the five groups themselves keep every revisit.
 """
 
 from __future__ import annotations
@@ -75,6 +80,23 @@ def summarise(frame: pd.DataFrame, reps=1000, seed=20261201) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def same_time(frame: pd.DataFrame, reps=1000, seed=20261201) -> dict:
+    """The gap-0 answers inside the first group, and that group without them."""
+    first = frame[frame["gap"] == LABELS[0]]
+    zero = first["gap_seconds"].eq(0)
+    without = summarise(frame[~(frame["gap"].eq(LABELS[0]) & frame["gap_seconds"].eq(0))],
+                        reps=reps, seed=seed)
+    return {
+        "group": LABELS[0],
+        "answers_in_group": int(len(first)),
+        "same_time_answers": int(zero.sum()),
+        "same_time_share": round(float(zero.mean()), 4) if len(first) else None,
+        "same_time_vs_own_mean": round(float(first.loc[zero, "vs_own_mean"].mean()), 4)
+        if zero.any() else None,
+        "group_without_same_time": without.iloc[0].to_dict(),
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -91,7 +113,9 @@ def main(argv=None):
         keep = set(roster.loc[roster["is_simulated"].eq(flag), "learner_id"])
         answers = answers[answers["learner_id"].isin(keep)]
     answers = answers[answers["event_type"].eq("answer")] if "event_type" in answers else answers
-    table = summarise(revisits(answers))
+    frame = revisits(answers)
+    table = summarise(frame)
+    mixing = same_time(frame)
     out = workspace.evaluation / "absence"
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / f"absence_{args.population}.csv", index=False)
@@ -99,8 +123,10 @@ def main(argv=None):
         "data_dir": str(workspace.data), "population": args.population,
         "learners": int(answers["learner_id"].nunique()), "answers": int(len(answers)),
         "rows": table.to_dict(orient="records"),
+        "same_time": mixing,
     }, indent=2, default=str) + "\n")
     print(table.to_string(index=False))
+    print(json.dumps(mixing, indent=2, default=str))
 
 
 if __name__ == "__main__":

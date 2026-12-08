@@ -83,7 +83,7 @@ SOURCE = "ednet-kt3"
 def load_lectures(path: Path) -> dict:
     """lecture_id -> kc_id for tagged lectures ("tag<n>"); untagged are left out."""
     lectures = pd.read_csv(path, dtype=str)
-    tags = lectures["tags"].fillna("-1").str.split(";").str[0].str.strip()
+    tags = lectures["tags"].fillna("-1").str.split(";").str[0].str.strip().replace("", "-1")
     tagged = lectures[tags != "-1"]
     return dict(zip(tagged["lecture_id"], "tag" + tags[tags != "-1"]))
 
@@ -126,7 +126,8 @@ def parse_user(raw: pd.DataFrame, questions: pd.DataFrame, lecture_kc: dict) -> 
                             "question_id": question,
                             "kc_id": info["kc_id"],
                             "kc_dimension": info["kc_dimension"],
-                            "correct": int(answer == info["correct_answer"]),
+                            "correct": int(str(answer).strip().lower()
+                                           == str(info["correct_answer"]).strip().lower()),
                             "time": when,
                             "bundle_seq": bundle_seq,
                             "source": bundle_source,

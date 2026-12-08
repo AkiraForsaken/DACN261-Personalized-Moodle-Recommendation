@@ -37,7 +37,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "data" / "colab"
-SKIP_SUFFIXES = {".ckpt", ".pt", ".pkl", ".log"}
+# Model weights stay out (the notebooks read saved predictions); train.log stays
+# in: notebooks 04 and A1 read epoch counts and convergence curves from it.
+SKIP_SUFFIXES = {".ckpt", ".pt", ".pth", ".pkl"}
 SKIP_DIRS = {"__pycache__", "report"}
 
 PARTS = {

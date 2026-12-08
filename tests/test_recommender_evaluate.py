@@ -19,6 +19,7 @@ from experiments.replay.evaluate import (
     next_activities,
     stability,
     summarize,
+    targeting_difference,
     targeting_metrics,
 )
 from recommender.generate import generate
@@ -332,3 +333,38 @@ def test_targeting_ignores_the_absence_refresher():
                             "time": [50, 150], "correct": [1, 0], "checkin": [False, False]})
     result = targeting_metrics(recs, answers, 100)
     assert result["targeted_answers"] == 0
+
+
+def test_targeting_counts_only_the_window_and_only_taught_flagged_kcs():
+    """Answers after the horizon are left out; a flagged KC never taught is not 'targeted'."""
+    answers = pd.DataFrame(
+        {
+            "learner_id": ["a"] * 6,
+            "kc_id": ["K1", "K2", "K1", "K2", "K1", "K9"],
+            "time": [10, 20, 150, 160, 900, 170],
+            "correct": [0, 1, 0, 1, 1, 0],
+        }
+    )
+    recs = _recs([("a", 1, 5, "K1", schemas.REVIEW_WEAK_KC), ("a", 2, 6, "K9", schemas.REVIEW_WEAK_KC)])
+    rows = []
+    result = targeting_metrics(recs, answers, cutoff=100, horizon_seconds=500, per_learner=rows)
+    assert (result["targeted_answers"], result["targeted_correct"]) == (1, 0)  # K1 at 150; 900 is past
+    assert (result["other_answers"], result["other_correct"]) == (1, 1)  # K2; K9 is neither
+    assert rows == [{"learner_id": "a", "cutoff": 100, "targeted_answers": 1, "targeted_correct": 0,
+                     "other_answers": 1, "other_correct": 1}]
+
+
+def test_targeting_difference_pools_cutoffs_per_learner():
+    rows = [
+        {"learner_id": "a", "cutoff": 1, "targeted_answers": 2, "targeted_correct": 1,
+         "other_answers": 2, "other_correct": 2},
+        {"learner_id": "a", "cutoff": 2, "targeted_answers": 2, "targeted_correct": 1,
+         "other_answers": 2, "other_correct": 2},
+        {"learner_id": "b", "cutoff": 1, "targeted_answers": 4, "targeted_correct": 2,
+         "other_answers": 4, "other_correct": 2},
+    ]
+    result = targeting_difference(rows, reps=200)
+    assert result["difference"] == round(4 / 8 - 6 / 8, 4) and result["learners"] == 2
+    low, high = result["ci_95"]
+    assert low <= result["difference"] <= high
+    assert targeting_difference([]) == {"difference": None, "ci_95": None, "learners": 0}

@@ -7,6 +7,7 @@ a full run joins a queued full run. Jobs run under the course's file lock
 write the same workspace at once.
 """
 
+import os
 import subprocess
 import threading
 import time
@@ -30,6 +31,8 @@ QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 KEEP_JOBS = 500
 LOCK_RETRY_SECONDS = 2.0
 LOCK_TIMEOUT_SECONDS = 900.0
+# Training a deep model takes long, but never holds the course lock forever.
+TRAIN_TIMEOUT_SECONDS = int(os.getenv("ENGINE_TRAIN_TIMEOUT_SECONDS", str(6 * 3600)))
 
 
 def _now():
@@ -46,14 +49,18 @@ class Job:
         self.state, self.result, self.error = QUEUED, None, None
         self.created_at, self.started_at, self.finished_at = _now(), None, None
         self.finished = threading.Event()
+        # Guards learners/reasons: requests add to a queued job while others read it.
+        self.lock = threading.Lock()
 
     def describe(self):
+        with self.lock:
+            learners, reasons = sorted(self.learners), dict(self.reasons)
         return {
             "job_id": self.id,
             "course_id": self.course_id,
             "kind": self.kind,
-            "learners": sorted(self.learners) if self.kind == KIND_REFRESH else None,
-            "reasons": self.reasons or None,
+            "learners": learners if self.kind == KIND_REFRESH else None,
+            "reasons": reasons or None,
             "options": self.options or None,
             "state": self.state,
             "created_at": self.created_at,
@@ -86,16 +93,22 @@ class CourseRunner:
                 job = Job(self.workspace.course_id, kind)
                 job.options = dict(options or {})
                 self._queue.append(job)
-            job.learners |= {int(learner) for learner in learners}
-            if reason:
-                for learner in learners:
-                    job.reasons[int(learner)] = reason
+            with job.lock:
+                job.learners |= {int(learner) for learner in learners}
+                if reason:
+                    for learner in learners:
+                        job.reasons[int(learner)] = reason
         self._wake.set()
         return job
 
     def pending_learners(self):
         with self._lock:
-            return sorted({l for job in self._queue for l in job.learners})
+            jobs = list(self._queue)
+        learners = set()
+        for job in jobs:
+            with job.lock:
+                learners |= job.learners
+        return sorted(learners)
 
     def _loop(self):
         while True:
@@ -140,7 +153,14 @@ def train_course(workspace, population=None, python=None):
                "--course", str(workspace.course_id), "--site", workspace.site]
     if population:
         command += ["--population", population]
-    result = subprocess.run(command, cwd=PROJECT_ROOT, capture_output=True, text=True)
+    try:
+        result = subprocess.run(
+            command, cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=TRAIN_TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            f"training did not finish within {TRAIN_TIMEOUT_SECONDS} s (ENGINE_TRAIN_TIMEOUT_SECONDS)"
+        ) from None
     if result.returncode != 0:
         raise RuntimeError(f"training failed (exit {result.returncode}):\n{result.stderr.strip()[-2000:]}")
     from knowledge_engine.phase import load_active_model
@@ -168,7 +188,8 @@ def default_run_job(collect=None, python=None):
             summary = refresh_learners(workspace, job.learners, transport, python=python, collect=collect)
         else:
             summary = full_run(workspace, transport, python=python, collect=collect)
-        bundle = summary.pop("import")
+        # None when nobody of a refresh was a student: there is nothing to import.
+        bundle = summary.pop("import", None)
         return {**summary, "bundle": bundle}
 
     return run
@@ -196,18 +217,33 @@ class JobManager:
         job = self.runner(int(course_id)).submit(kind, learners, reason, options)
         with self._lock:
             self._jobs[job.id] = job
-            while len(self._jobs) > KEEP_JOBS:
-                self._jobs.popitem(last=False)
+            self._jobs.move_to_end(job.id)
+            # Forget the oldest finished jobs; a queued or running one stays.
+            for old_id in [i for i, j in self._jobs.items() if j.state in (DONE, FAILED)]:
+                if len(self._jobs) <= KEEP_JOBS:
+                    break
+                del self._jobs[old_id]
         return job
 
     def job(self, job_id):
-        return self._jobs.get(job_id)
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def _snapshot(self):
+        with self._lock:
+            return list(self._jobs.values())
 
     def recent(self, course_id=None, limit=50):
         """The most recent jobs, newest first, optionally of one course."""
-        jobs = [job for job in reversed(list(self._jobs.values()))
+        jobs = [job for job in reversed(self._snapshot())
                 if course_id is None or job.course_id == int(course_id)]
         return [job.describe() for job in jobs[:limit]]
 
     def active(self):
-        return [job.describe() for job in list(self._jobs.values()) if job.state in (QUEUED, RUNNING)]
+        return [job.describe() for job in self._snapshot() if job.state in (QUEUED, RUNNING)]
+
+    def pending_learners(self, course_id):
+        """Learners waiting for a refresh, without starting a runner for the course."""
+        with self._lock:
+            runner = self._runners.get(int(course_id))
+        return runner.pending_learners() if runner is not None else []

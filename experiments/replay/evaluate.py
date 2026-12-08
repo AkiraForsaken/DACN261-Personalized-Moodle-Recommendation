@@ -171,6 +171,10 @@ def learner_agreement(recommendations, upcoming, k=config.TOP_N):
     for learner_id, done in upcoming.items():
         recommended = lists.get(learner_id)
         if not recommended:
+            # An active learner with an empty list counts as a miss, as an
+            # empty list counts as no coverage: no policy gains by staying silent.
+            rows[learner_id] = {"hit": 0, "rr": 0.0, "first_next_hit": 0,
+                                "precision": 0.0, "recall": 0.0, "ndcg": 0.0}
             continue
         done_set = set(done)
         ranks = [rank for rank, module in enumerate(recommended, 1) if module in done_set]
@@ -340,7 +344,7 @@ def paired_differences(learner_metrics, reference="rules", reps=1000, seed=20261
     return pd.DataFrame(rows)
 
 
-def targeting_metrics(recommendations, answers, cutoff):
+def targeting_metrics(recommendations, answers, cutoff, horizon_seconds=None, per_learner=None):
     """Later answers on flagged KCs vs comparable KCs of the same learner.
 
     A KC is *taught* for a learner when it has an answer before the cutoff
@@ -357,7 +361,14 @@ def targeting_metrics(recommendations, answers, cutoff):
 
     Prediction-based items name KCs the learner has not been taught yet; they
     are compared with the learner's other not-yet-taught KCs ("untaught",
-    check-in-only or never answered). All answers at or after the cutoff count.
+    check-in-only or never answered). The answers counted are those in the
+    horizon after the cutoff (``[cutoff, cutoff + horizon)``; None: every later
+    answer), the window the other metrics use.
+
+    Only KCs the learner had been taught count as "targeted": a prerequisite
+    lesson for a KC never answered names no measured weakness. ``per_learner``
+    (a list) receives one row per learner with a remediation item, for the
+    learner-bootstrap interval of the difference (``targeting_difference``).
     """
     is_checkin = (
         answers["checkin"].astype(bool)
@@ -365,7 +376,10 @@ def targeting_metrics(recommendations, answers, cutoff):
         else pd.Series(False, index=answers.index)
     )
     before = answers["time"] < cutoff
-    after = answers[~before]
+    window = ~before
+    if horizon_seconds is not None:
+        window &= answers["time"] < cutoff + horizon_seconds
+    after = answers[window]
     taught = answers[before & ~is_checkin].groupby("learner_id")["kc_id"].agg(set).to_dict()
     answered = answers[before].groupby("learner_id")["kc_id"].agg(set).to_dict()
     result = {
@@ -400,14 +414,54 @@ def targeting_metrics(recommendations, answers, cutoff):
         placed_only = answered.get(learner_id, set()) - known
         targets = remediation.get(learner_id)
         if targets:
-            add("targeted", group, group["kc_id"].isin(targets))
-            add("other", group, group["kc_id"].isin(known - targets))
+            measured = targets & known
+            targeted, other = group["kc_id"].isin(measured), group["kc_id"].isin(known - targets)
+            add("targeted", group, targeted)
+            add("other", group, other)
             add("checkin_only", group, group["kc_id"].isin(placed_only - targets))
+            if per_learner is not None:
+                per_learner.append({
+                    "learner_id": learner_id, "cutoff": cutoff,
+                    "targeted_answers": int(targeted.sum()),
+                    "targeted_correct": int(group.loc[targeted, "correct"].sum()),
+                    "other_answers": int(other.sum()),
+                    "other_correct": int(group.loc[other, "correct"].sum()),
+                })
         guesses = predicted.get(learner_id)
         if guesses:
             add("predicted", group, group["kc_id"].isin(guesses))
             add("untaught", group, ~group["kc_id"].isin(known | guesses))
     return result
+
+
+def targeting_difference(rows, reps=1000, seed=20261201):
+    """Later accuracy on targeted minus other KCs, pooled over cutoffs, with a
+    95 % interval from resampling learners (a learner's cutoffs stay together,
+    so overlapping windows of one learner are not counted as independent).
+    """
+    frame = pd.DataFrame(rows)
+    if frame.empty:
+        return {"difference": None, "ci_95": None, "learners": 0}
+    per = frame.groupby("learner_id")[
+        ["targeted_answers", "targeted_correct", "other_answers", "other_correct"]
+    ].sum()
+    values = per.to_numpy(dtype=float)
+
+    def gap(sums):
+        if sums[0] == 0 or sums[2] == 0:
+            return np.nan
+        return sums[1] / sums[0] - sums[3] / sums[2]
+
+    point = gap(values.sum(axis=0))
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(values), size=(reps, len(values)))
+    boot = np.array([gap(values[d].sum(axis=0)) for d in draws])
+    boot = boot[~np.isnan(boot)]
+    return {
+        "difference": None if np.isnan(point) else round(float(point), 4),
+        "ci_95": [round(float(np.percentile(boot, q)), 4) for q in (2.5, 97.5)] if len(boot) else None,
+        "learners": int(len(values)),
+    }
 
 
 def coverage_metrics(recommendations, learner_ids):
@@ -556,6 +610,7 @@ def evaluate(
         temp = tempfile.TemporaryDirectory(prefix="recommender_eval_")
         work_dir = Path(temp.name)
     rows, per_learner, practice_fallback = [], [], False
+    targeting_rows = {}
     try:
         for name, force_estimator, scope in variants:
             previous = {}
@@ -610,7 +665,9 @@ def evaluate(
                             **agreement_metrics(frame, scoped_upcoming, top_n),
                             **coverage_sums(coverage),
                             **targeting_metrics(
-                                frame, answers[answers["learner_id"].isin(learner_ids)], cutoff
+                                frame, answers[answers["learner_id"].isin(learner_ids)], cutoff,
+                                horizon_seconds=horizon,
+                                per_learner=targeting_rows.setdefault((name, policy), []),
                             ),
                             "stability_jaccard": overlap,
                             "stability_learners": compared,
@@ -624,6 +681,15 @@ def evaluate(
     output_dir.mkdir(parents=True, exist_ok=True)
     metrics.to_csv(output_dir / "metrics.csv", index=False)
     summary = summarize(metrics)
+    gaps = {key: targeting_difference(value) for key, value in targeting_rows.items()}
+    if not summary.empty:
+        summary["targeted_minus_other"] = [
+            gaps.get((e, p), {}).get("difference") for e, p in zip(summary["estimator"], summary["policy"])
+        ]
+        summary["targeted_minus_other_ci_95"] = [
+            json.dumps(gaps.get((e, p), {}).get("ci_95"))
+            for e, p in zip(summary["estimator"], summary["policy"])
+        ]
     summary.to_csv(output_dir / "summary.csv", index=False)
     learner_metrics = pd.DataFrame(
         per_learner,
@@ -840,13 +906,16 @@ def render_report(summary, manifest, differences=None):
         "in a check-in are placed, not taught, so they are not comparable and are shown",
         "apart (`checkin_only`). KCs named by prediction-based items are compared with",
         "the learner's other not-yet-taught KCs (`untaught`). Lower on the flagged side",
-        "means the flags carry information. Baselines flag no KC.",
+        "means the flags carry information. Baselines flag no KC. Answers in the",
+        "horizon after each cutoff; flagged KCs the learner had not been taught are",
+        "left out. The interval of the difference resamples learners (1,000 times).",
         "",
         *_table(
             summary[summary["policy"].eq("rules")],
             [
                 "estimator", "targeted_kc_later_accuracy", "targeted_answers",
-                "other_kc_later_accuracy", "other_answers",
+                "other_kc_later_accuracy", "other_answers", "targeted_minus_other",
+                "targeted_minus_other_ci_95",
                 "checkin_only_kc_later_accuracy", "checkin_only_answers",
             ],
         ),

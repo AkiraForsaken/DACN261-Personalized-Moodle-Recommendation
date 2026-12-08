@@ -29,6 +29,8 @@ ids; the plugin checks both against the course before loading.
 
 import hashlib
 import json
+import os
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -175,9 +177,24 @@ def _count(frame, column):
     return pd.to_numeric(frame[column], errors="coerce").astype("Int64")
 
 
+def _skill_map(profile_dir):
+    """kc_skill_map.csv as text; an empty file gives an empty frame."""
+    try:
+        frame = pd.read_csv(Path(profile_dir) / "kc_skill_map.csv", dtype=str)
+    except pd.errors.EmptyDataError:
+        frame = pd.DataFrame()
+    return frame if not frame.empty else pd.DataFrame(columns=["kc_id", "skill_id", "topic"])
+
+
 def _course_id(data_dir):
     roster = _read(Path(data_dir) / "learner_roster.csv")
     if roster.empty or "course_id" not in roster.columns:
+        # A course without learners yet: the collector's manifest names it.
+        manifest = Path(data_dir) / "collection_manifest.json"
+        if manifest.is_file():
+            course_id = json.loads(manifest.read_text(encoding="utf-8")).get("course_id")
+            if course_id is not None and int(course_id) > 1:
+                return int(course_id)
         raise ValueError(
             f"{Path(data_dir) / 'learner_roster.csv'} is missing; it names the Moodle course"
         )
@@ -288,11 +305,14 @@ def _kc_states(profile_dir, per_kc, unit_of_topic):
     if states.empty:
         return pd.DataFrame(columns=KC_STATE_COLUMNS)
     weak = _read(profile_dir / "weak_areas.csv")
-    weak = weak[weak["entity_type"].eq("kc")]
     weak_columns = ["learner_id", "entity_id", "concern_status", "reason"]
+    if weak.empty or "entity_type" not in weak.columns:
+        weak = pd.DataFrame(columns=weak_columns)
+    else:
+        weak = weak[weak["entity_type"].eq("kc")]
     if "knowledge_level" in weak:
         weak_columns.append("knowledge_level")
-    skill_map = pd.read_csv(profile_dir / "kc_skill_map.csv", dtype=str)
+    skill_map = _skill_map(profile_dir)
     states = states.merge(
         weak[weak_columns].rename(columns={"entity_id": "kc_id"}),
         on=["learner_id", "kc_id"],
@@ -334,7 +354,7 @@ def _skills(profile_dir, unit_of_topic):
     skills = _read(profile_dir / "learner_skill_summary.csv")
     if skills.empty:
         return pd.DataFrame(columns=SKILL_COLUMNS)
-    skill_map = pd.read_csv(profile_dir / "kc_skill_map.csv", dtype=str)
+    skill_map = _skill_map(profile_dir)
     topic_of_skill = {}
     if {"skill_id", "topic"} <= set(skill_map.columns):
         known = skill_map.dropna(subset=["skill_id"]).drop_duplicates("skill_id")
@@ -480,7 +500,12 @@ def build_bundle(
         "attempts.csv": _attempts(profile_dir),
         "recommendations.csv": _recommendations(recommendation_dir),
     }
-    bundle_dir.mkdir(parents=True, exist_ok=True)
+    # Written into a sibling folder and swapped in at the end, so a download
+    # never mixes files of two runs.
+    final_dir = bundle_dir
+    bundle_dir = final_dir.with_name(f".{final_dir.name}.tmp-{os.getpid()}")
+    shutil.rmtree(bundle_dir, ignore_errors=True)
+    bundle_dir.mkdir(parents=True)
     for name, frame in files.items():
         frame.to_csv(bundle_dir / name, index=False)
     provenance = build.get("knowledge_provenance") or {}
@@ -521,4 +546,14 @@ def build_bundle(
     (bundle_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    _swap_in(bundle_dir, final_dir)
     return manifest
+
+
+def _swap_in(new_dir, final_dir):
+    """Replace ``final_dir`` by ``new_dir`` (two renames; no half-written bundle)."""
+    old_dir = final_dir.with_name(f".{final_dir.name}.old-{os.getpid()}")
+    if final_dir.exists():
+        os.replace(final_dir, old_dir)
+    os.replace(new_dir, final_dir)
+    shutil.rmtree(old_dir, ignore_errors=True)

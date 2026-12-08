@@ -45,7 +45,9 @@ def _unzip(content):
 
 
 def test_every_route_but_health_needs_the_token(client):
-    assert client.get("/health").json()["courses"] == [COURSE_ID]
+    # Liveness for anyone; which courses the engine serves only with the token.
+    assert "courses" not in client.get("/health").json()
+    assert client.get("/health", headers=HEADERS).json()["courses"] == [COURSE_ID]
     for method, path in [
         ("post", f"/v1/courses/{COURSE_ID}/runs"),
         ("post", f"/v1/courses/{COURSE_ID}/learners/8/refresh"),
@@ -97,7 +99,8 @@ def test_a_replaced_or_unknown_bundle_is_gone(client):
 
 
 def test_unknown_course_and_event_type_are_refused(client):
-    assert client.post("/v1/courses/999/runs", headers=HEADERS).status_code == 404
+    assert client.post("/v1/courses/999/learners/8/refresh", headers=HEADERS).status_code == 404
+    assert client.get("/v1/courses/999/cohort", headers=HEADERS).status_code == 404
     bad = client.post(f"/v1/courses/{COURSE_ID}/events", headers=HEADERS,
                       json={"userid": 8, "type": "clicked"})
     assert bad.status_code == 422
@@ -209,3 +212,10 @@ def test_status_names_the_training_population_not_the_data_mix(client):
         "gate": {"deep": {"auc": 0.6}, "bkt": {"auc": 0.6}, "n_targets": 10}}))
     status = client.get(f"/v1/courses/{COURSE_ID}/status", headers=HEADERS).json()
     assert status["active_model"]["population"] == "simulated"
+
+
+def test_the_first_run_of_a_new_course_is_accepted(client):
+    """A course without a workspace yet: its first full run creates it (no 404)."""
+    response = client.post("/v1/courses/999/runs", headers=HEADERS)
+    assert response.status_code in (200, 202, 502)
+    assert response.status_code != 404

@@ -11,6 +11,7 @@ reuses the course's estimator decision and trained model; it never trains.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,10 @@ def model_python(path=None):
     return str(DEFAULT_MODEL_PYTHON) if DEFAULT_MODEL_PYTHON.is_file() else sys.executable
 
 
+# A hung stage must not hold the course lock forever.
+STAGES_TIMEOUT_SECONDS = int(os.getenv("ENGINE_STAGES_TIMEOUT_SECONDS", "1800"))
+
+
 def run_stages(workspace, run_dir, kind, python=None):
     """Run the model stages for ``run_dir`` in a subprocess; return the bundle manifest."""
     command = [
@@ -39,7 +44,15 @@ def run_stages(workspace, run_dir, kind, python=None):
         "--course", str(workspace.course_id), "--site", workspace.site,
         "--run-dir", str(run_dir), "--kind", kind,
     ]
-    result = subprocess.run(command, cwd=PROJECT_ROOT, capture_output=True, text=True)
+    try:
+        result = subprocess.run(
+            command, cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=STAGES_TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            f"model stages did not finish within {STAGES_TIMEOUT_SECONDS} s "
+            "(ENGINE_STAGES_TIMEOUT_SECONDS)"
+        ) from None
     if result.returncode != 0:
         raise RuntimeError(
             f"model stages failed (exit {result.returncode}):\n{result.stderr.strip()[-2000:]}"
@@ -51,6 +64,18 @@ def _prune(workspace, keep=KEEP_REFRESH_RUNS):
     runs = sorted(path for path in workspace.refresh.glob("*") if path.is_dir())
     for old in runs[:-keep] if keep else runs:
         shutil.rmtree(old, ignore_errors=True)
+
+
+def _rostered(data_dir):
+    """Moodle user ids in a collected roster (empty when there is none)."""
+    path = Path(data_dir) / "learner_roster.csv"
+    if not path.is_file():
+        return set()
+    import csv
+
+    with path.open(newline="", encoding="utf-8") as handle:
+        return {int(row["learner_id"]) for row in csv.DictReader(handle)
+                if str(row.get("learner_id", "")).strip().isdigit()}
 
 
 def refresh_learners(workspace, learners, transport, python=None, collect=None, log=print):
@@ -66,16 +91,28 @@ def refresh_learners(workspace, learners, transport, python=None, collect=None, 
         raise ValueError("No learners to refresh")
     started = time.monotonic()
     run = workspace.refresh_run()
-    collect(workspace.course_id, workspace.site, run.data, learners)
-    collected = time.monotonic()
-    manifest = run_stages(workspace, run.base, KIND_LEARNER_UPDATE, python)
-    modelled = time.monotonic()
-    imported = transport.push(run.bundle, workspace.course_id)
-    finished = time.monotonic()
-    _prune(workspace)
+    try:
+        collect(workspace.course_id, workspace.site, run.data, learners)
+        collected = time.monotonic()
+        # The collector exports students only: a teacher, or someone unenrolled
+        # since the request, is not in the roster and gets no update.
+        rostered = _rostered(run.data)
+        not_learners = [learner for learner in learners if learner not in rostered]
+        if len(not_learners) == len(learners):
+            log(f"no learners to refresh: {not_learners} are not students of course {workspace.course_id}")
+            return {"kind": KIND_LEARNER_UPDATE, "learners": [], "not_learners": not_learners,
+                    "run_dir": str(run.base)}
+        manifest = run_stages(workspace, run.base, KIND_LEARNER_UPDATE, python)
+        modelled = time.monotonic()
+        imported = transport.push(run.bundle, workspace.course_id)
+        finished = time.monotonic()
+    finally:
+        # Failed runs too: their folders must not pile up.
+        _prune(workspace)
     summary = {
         "kind": KIND_LEARNER_UPDATE,
-        "learners": learners,
+        "learners": [learner for learner in learners if learner not in not_learners],
+        "not_learners": not_learners,
         "run_dir": str(run.base),
         "seconds": {
             "collect": round(collected - started, 2),

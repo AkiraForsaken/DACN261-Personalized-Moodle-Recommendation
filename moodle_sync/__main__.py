@@ -101,6 +101,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     workspace = workspace_from_args(args)
 
+    if args.command in ("bundle", "push", "refresh"):
+        # The engine service and the worker write the same workspace: one at a time.
+        from .worker import course_lock
+
+        with course_lock(workspace):
+            _locked_command(args, workspace)
+    else:
+        _locked_command(args, workspace)
+
+
+def _locked_command(args, workspace):
+    """Run ``args.command`` (the caller holds the course lock where needed)."""
     if args.command in ("bundle", "push"):
         manifest = bundle_module.build_bundle(
             args.profile_dir or workspace.learner_model,

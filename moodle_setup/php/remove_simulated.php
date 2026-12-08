@@ -15,12 +15,20 @@ foreach ($users as $user) {
         quiz_delete_attempt($attempt, $quizzes[$attempt->quiz]);
         $attemptsremoved++;
     }
-    $DB->delete_records('logstore_standard_log', ['userid' => $user->id]);
     foreach (['course_modules_completion', 'course_modules_viewed', 'course_completions',
             'course_completion_crit_compl'] as $table) {
         $DB->delete_records($table, ['userid' => $user->id]);
     }
     delete_user($user);
+}
+// delete_user() and the attempt deletions log events too: flush the buffered log
+// writer, then remove every row by or about the removed learners.
+get_log_manager(true);
+foreach (array_chunk(array_map(fn($user) => (int) $user->id, array_values($users)), 500) as $ids) {
+    [$byuser, $byparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED, 'u');
+    [$aboutuser, $aboutparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED, 'r');
+    $DB->delete_records_select('logstore_standard_log', "userid {$byuser} OR relateduserid {$aboutuser}",
+        $byparams + $aboutparams);
 }
 \cache::make('core', 'completion')->purge();
 cli_writeln('Removed ' . count($users) . " simulated learners and {$attemptsremoved} attempts.");

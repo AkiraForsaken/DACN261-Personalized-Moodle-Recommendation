@@ -97,17 +97,33 @@ SEARCH_SPACE = {
 }
 
 
-def sample_trials(model_name: str, n_trials: int, rng: random.Random) -> list:
-    """Trial 0 = defaults; then distinct random overrides."""
+def sample_trials(model_name: str, n_trials: int, rng: random.Random, defaults=None) -> list:
+    """Trial 0 = defaults; then distinct random overrides.
+
+    ``defaults`` ({"model": {...}, "train": {...}}, the configured values) lets
+    a random draw that equals the default configuration be skipped, so no trial
+    repeats trial 0. Asking for more trials than the space holds is an error.
+    """
     space = SEARCH_SPACE[model_name]
-    seen = {json.dumps([{}, {}])}
+    size = 1
+    for values in (*space["model"].values(), *space["train"].values()):
+        size *= len(values)
+    if n_trials > size + 1:
+        raise ValueError(f"{model_name}: {n_trials} trials asked, the search space holds {size}")
+
+    def key(m, t):
+        return json.dumps([m, t], sort_keys=True)
+
+    seen = {key({}, {})}
+    if defaults:
+        seen.add(key({k: defaults["model"].get(k) for k in space["model"]},
+                     {k: defaults["train"].get(k) for k in space["train"]}))
     trials = [({}, {})]
-    while len(trials) < n_trials:
+    while len(trials) < n_trials and len(seen) < size + 1:
         m = {k: rng.choice(v) for k, v in space["model"].items()}
         t = {k: rng.choice(v) for k, v in space["train"].items()}
-        key = json.dumps([m, t], sort_keys=True)
-        if key not in seen:
-            seen.add(key)
+        if key(m, t) not in seen:
+            seen.add(key(m, t))
             trials.append((m, t))
     return trials
 
@@ -137,7 +153,8 @@ def main() -> None:
     for model_name in args.models:
         rng = random.Random(SEARCH_SEED)
         for i, (m_over, t_over) in enumerate(
-            sample_trials(model_name, args.n_trials, rng)
+            sample_trials(model_name, args.n_trials, rng,
+                          {"model": base[model_name]["model_config"], "train": base[model_name]["training"]})
         ):
             cfgs = {
                 model_name: {

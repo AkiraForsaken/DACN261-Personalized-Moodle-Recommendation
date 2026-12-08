@@ -178,3 +178,60 @@ def test_worker_run_once_holds_the_lock_and_returns(workspace):
     worker, calls, _ = _worker(workspace, [(9, "quiz_failed")])
     assert worker.run(once=True) == "refresh"
     assert calls["refresh"] == [[9]]
+
+
+def test_a_lock_held_by_run_pipeline_is_not_waited_for(tmp_path, monkeypatch):
+    from course_workspace import CourseWorkspace
+    from moodle_sync.worker import HELD_LOCK_ENV, WorkerBusy, course_lock
+
+    workspace = CourseWorkspace.of(13, "local", root=tmp_path)
+    with course_lock(workspace):
+        # Another process holding the lock: refused ...
+        with pytest.raises(WorkerBusy):
+            with course_lock(workspace):
+                pass
+        # ... unless that process is the pipeline script that started us.
+        monkeypatch.setenv(HELD_LOCK_ENV, str(workspace.worker / "lock"))
+        with course_lock(workspace):
+            pass
+
+
+def test_a_damaged_state_file_does_not_stop_the_worker(tmp_path):
+    from course_workspace import CourseWorkspace
+    from moodle_sync.worker import Worker
+
+    workspace = CourseWorkspace.of(13, "local", root=tmp_path)
+    workspace.worker.mkdir(parents=True)
+    (workspace.worker / "state.json").write_text("{ truncated")
+    worker = Worker(workspace, None, lambda: None, full_at=None, log=lambda *_: None)
+    worker._save_state(last_refresh={"ok": True})
+    assert '"ok": true' in (workspace.worker / "state.json").read_text()
+
+
+def test_users_who_are_not_students_get_no_update(workspace):
+    """The collector exports students only; a teacher's request yields no bundle."""
+    from tests.course_fixture import HISTORIES
+
+    def students_only(course_id, site, output_dir, learners):
+        write_course_export(output_dir, learners=[user for user in learners if user in HISTORIES])
+
+    write_course_export(workspace.data)
+    transport = FakeTransport()
+    summary = refresh_learners(workspace, [999], transport, python=sys.executable,
+                               collect=students_only, log=lambda _: None)
+    assert transport.pushed == [] and summary["not_learners"] == [999] and summary["learners"] == []
+
+    summary = refresh_learners(workspace, [8, 999], transport, python=sys.executable,
+                               collect=students_only, log=lambda _: None)
+    assert transport.pushed == [("learner_update", [8], COURSE_ID)]
+    assert summary["learners"] == [8] and summary["not_learners"] == [999]
+
+
+def test_the_worker_stops_refreshing_a_non_student_until_the_full_run(workspace):
+    def refresh(space, learners, transport, python, log):
+        return {"learners": [], "not_learners": list(learners)}
+
+    worker = Worker(workspace, transport=None, connect=lambda: FakeConnection([(999, "new_learner")]),
+                    full_at=None, refresh=refresh, log=lambda _: None)
+    assert worker.tick() == "refresh"
+    assert worker.tick() == "idle"  # the same pending row is not refreshed again

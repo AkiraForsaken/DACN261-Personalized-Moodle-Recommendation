@@ -53,8 +53,12 @@ def run_php(script, *args):
     )
     result = None
     for line in process.stdout:
-        if line.startswith(RESULT_MARKER):
-            result = json.loads(line[len(RESULT_MARKER) :])
+        if RESULT_MARKER in line:
+            # A PHP notice without a trailing newline can precede the marker on its line.
+            before, _, payload = line.partition(RESULT_MARKER)
+            if before:
+                print(before, flush=True)
+            result = json.loads(payload)
         else:
             print(line, end="", flush=True)
     if process.wait() != 0:
