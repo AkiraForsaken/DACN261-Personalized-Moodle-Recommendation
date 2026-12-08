@@ -23,15 +23,18 @@ COURSE="${MOODLE_COURSE_ID:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-push) SYNC_COMMAND="bundle"; shift ;;
-    --course) COURSE="$2"; shift 2 ;;
+    --course) COURSE="${2:-}"; shift $(( $# > 1 ? 2 : 1 )) ;;
     --course=*) COURSE="${1#*=}"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-if [[ -z "$COURSE" ]]; then
-  echo "Which course? Pass --course <id> or set MOODLE_COURSE_ID." >&2
+if [[ ! "$COURSE" =~ ^[0-9]+$ ]]; then
+  echo "Which course? Pass --course <id> (a number) or set MOODLE_COURSE_ID." >&2
   exit 2
 fi
+# Every stage reads and writes the course workspace; a MOODLE_OUTPUT_DIR left in
+# the environment would send stage 1 elsewhere and leave stages 2-5 on old data.
+unset MOODLE_OUTPUT_DIR
 COURSE_ARGS=(--course "$COURSE")
 
 echo "== 1/5 collector";        "$COLLECT_PY" moodle-collector.py "${COURSE_ARGS[@]}"

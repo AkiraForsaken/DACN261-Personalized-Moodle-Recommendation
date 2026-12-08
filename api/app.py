@@ -32,7 +32,7 @@ from . import API_VERSION, bundles
 from .jobs import DONE, FAILED, KIND_FULL, KIND_REFRESH, KIND_TRAIN, JobManager
 from .settings import Settings
 
-EVENT_TYPES = ("list_done", "quiz_failed", "new_learner", "manual")
+EVENT_TYPES = ("list_done", "quiz_failed", "quiz_submitted", "new_learner", "manual")
 
 
 class Event(BaseModel):

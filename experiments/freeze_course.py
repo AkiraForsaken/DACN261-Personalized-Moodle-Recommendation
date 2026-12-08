@@ -42,18 +42,20 @@ def freeze(course: int, from_site: str = "local", to_site: str = "frozen") -> Pa
     target = ROOT / "courses" / to_site / str(course)
     if not (source / "knowledge" / "active_model.json").is_file():
         raise SystemExit(f"{source} has no promotion decision; run knowledge-engine.py train first")
+    if from_site == to_site or source.resolve() == target.resolve():
+        raise SystemExit("--to-site must differ from --from-site: the copy replaces its target")
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
 
-    roster = pd.read_csv(source / "data" / "learner_roster.csv")
+    roster = pd.read_csv(source / "data" / "learner_roster.csv", dtype={"learner_id": str})
     simulated = set(roster.loc[roster["is_simulated"].eq(1), "learner_id"])
     excluded = sorted(set(roster["learner_id"]) - simulated)
     (target / "data").mkdir()
     rows = {}
     for path in sorted((source / "data").iterdir()):
         if path.suffix == ".csv":
-            frame = pd.read_csv(path, low_memory=False)
+            frame = pd.read_csv(path, low_memory=False, dtype={"learner_id": str})
             if "learner_id" in frame.columns:
                 kept = frame[frame["learner_id"].isin(simulated)]
                 rows[path.name] = {"kept": len(kept), "dropped": len(frame) - len(kept)}
@@ -63,6 +65,22 @@ def freeze(course: int, from_site: str = "local", to_site: str = "frozen") -> Pa
             shutil.copy2(path, target / "data" / path.name)
     for name in COPIED_DIRS:
         shutil.copytree(source / name, target / name)
+    # The knowledge states of the live workspace also hold the real accounts
+    # (kt/ is trained on one population and keeps its own learner indices).
+    for name in ("knowledge",):
+        for path in sorted((target / name).rglob("*.csv")):
+            header = pd.read_csv(path, nrows=0)
+            if "learner_id" not in header.columns:
+                continue
+            frame = pd.read_csv(path, low_memory=False, dtype={"learner_id": str})
+            kept = frame[frame["learner_id"].isin(simulated)]
+            rows[str(path.relative_to(target))] = {"kept": len(kept), "dropped": len(frame) - len(kept)}
+            kept.to_csv(path, index=False)
+    simulation_file = target / "data" / "simulation_manifest.json"
+    if simulation_file.is_file():
+        simulation = json.loads(simulation_file.read_text())
+        simulation.update(cohort="simulated", real_learners=0)
+        simulation_file.write_text(json.dumps(simulation, indent=2) + "\n")
 
     manifest_file = target / "data" / "collection_manifest.json"
     manifest = json.loads(manifest_file.read_text())
