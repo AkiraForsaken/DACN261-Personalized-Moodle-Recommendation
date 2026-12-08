@@ -14,11 +14,15 @@ A high prediction is never promoted to a "mastery" label: with limited direct
 evidence the row stays insufficient_evidence. Cold-start rows can therefore only
 be prediction_based_concern or insufficient_evidence, never evidence-based.
 
-Rule 3 does not apply to a cold-start row of default BKT. There the "prediction" is
-the fixed prior that every learner without answers shares, so flagging it
-would mark every unseen KC of every new learner as a concern. Such rows are
-insufficient_evidence. A cold-start prediction from a trained model (fitted BKT or a promoted deep model)
-does vary by KC and may still raise a prediction_based_concern.
+Rule 3 does not apply to a row whose "prediction" is a prior shared by every
+learner without answers on the KC: BKT (default or fitted, stages 1-2) models
+each KC on its own, so a KC with no answers gets the same value for everyone,
+and a learner with no answers at all gets the same deep-model input as every
+other new learner. Flagging such a row would mark every unseen KC of every new
+learner as a concern, so it is insufficient_evidence. Only a promoted deep model
+(stage 3) for a learner who has answered elsewhere in the course gives a
+cold-start KC a prediction of their own, which may raise a
+prediction_based_concern.
 """
 
 import pandas as pd
@@ -97,6 +101,13 @@ def identify_weak_areas(
     """
     kc_names = kc_names or {}
     rows = []
+    # Answers per learner over every KC: a learner with none has no personal signal.
+    answered = (
+        pd.to_numeric(states["attempt_count"], errors="coerce").fillna(0)
+        .groupby(states["learner_id"].astype(str)).sum()
+        if len(states) and "attempt_count" in states
+        else pd.Series(dtype=float)
+    )
     for state in states.itertuples(index=False):
         attempts = int(getattr(state, "attempt_count", 0) or 0)
         evidence = int(getattr(state, "evidence_count", 0) or 0)
@@ -107,11 +118,9 @@ def identify_weak_areas(
             None if predicted is None or pd.isna(predicted) else float(predicted)
         )
         phase = getattr(state, "estimator_phase", None)
-        is_shared_prior = (
-            attempts == 0
-            and phase is not None
-            and not pd.isna(phase)
-            and int(phase) in (1, 2)
+        known_phase = phase is not None and not pd.isna(phase)
+        is_shared_prior = attempts == 0 and known_phase and (
+            int(phase) in (1, 2) or answered.get(str(state.learner_id), 0) == 0
         )
         concern_status, reason = _classify(
             attempts, observed, predicted, is_shared_prior

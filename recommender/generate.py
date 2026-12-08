@@ -36,17 +36,21 @@ POLICIES = (
     "course_order", "popularity", "random", "content_based", "item_cf",
 )
 PERSONALISED_BASES = (schemas.BASIS_EVIDENCE, schemas.BASIS_PREDICTION)
+# The population of real Moodle accounts (learner_roster.csv is_simulated = 0).
+REAL_POPULATION = "moodle_collector"
 
 
 def reference_time(inputs, population=None):
     """Unix seconds the list is made for.
 
-    The build's as-of cutoff when there is one (the replay); otherwise the
-    latest activity of any learner of the same population (real or
-    simulated) in the export. In a live course that is close to now; in a
-    backdated simulated cohort it is that cohort's "now", so a real learner
-    working today does not make every simulated learner look away. Cached on
-    the inputs per population.
+    The build's as-of cutoff when there is one (the replay). Otherwise, for
+    real learners, the time the learner-model build was made: their "now" is
+    the clock, so a learner (or a whole class) back after a break is measured
+    against today, not against their own last activity. For simulated
+    learners, the latest activity of the simulated learners in the export: a
+    backdated cohort has its own "now", so a real learner working today does
+    not make every simulated learner look away. Cached on the inputs per
+    population.
     """
     cache = getattr(inputs, "_reference_times", None)
     if cache is None:
@@ -62,6 +66,10 @@ def reference_time(inputs, population=None):
     value = None
     if inputs.as_of:
         stamp = pd.to_datetime(inputs.as_of, utc=True, errors="coerce")
+        if not pd.isna(stamp):
+            value = stamp.timestamp()
+    if value is None and population == REAL_POPULATION and getattr(inputs, "generated_at", None):
+        stamp = pd.to_datetime(inputs.generated_at, utc=True, errors="coerce")
         if not pd.isna(stamp):
             value = stamp.timestamp()
     if value is None:

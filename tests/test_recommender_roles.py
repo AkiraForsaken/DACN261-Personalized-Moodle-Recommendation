@@ -321,3 +321,92 @@ def test_a_failed_check_sends_the_learner_to_the_lesson_then_the_practice_then_t
     learner.activities[PRACTICE_C] = ActivityState("completed", last_attempt=300.0, attempt_count=1)
     codes = _codes(remediation_candidates(learner, _course(), 0.6))
     assert (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY) not in codes
+
+
+# ------------------------------------------------------------------ review fixes
+def _course_without(*modules):
+    """The test course with some activities (and their KC links) removed."""
+    keep = [a for a in ACTIVITIES if a[0] not in modules]
+    catalog = pd.DataFrame(
+        [
+            {
+                "course_module_id": module, "section_number": section, "activity_type": kind,
+                "activity_name": name, "topic": f"Unit {section}", "quiz_role": role,
+                "pass_fraction": pass_fraction, "completion_tracking": 2, "visible": 1,
+                "sequence": index, "activity_id": module,
+            }
+            for index, (module, section, kind, name, role, pass_fraction) in enumerate(keep, 1)
+        ]
+    )
+    links = pd.DataFrame(
+        [link for link in LINKS if link[1] not in modules],
+        columns=["kc_id", "course_module_id", "role", "question_count"],
+    )
+    return build_course_graph(catalog, links, KC_NAMES, DIMENSIONS)
+
+
+def test_a_stuck_check_is_not_offered_as_practice_when_its_kc_has_no_practice_quiz():
+    course = _course_without(PRACTICE_C)
+    learner = _learner(
+        activities={
+            CHECK_C: _failed(100, 200, 300),
+            LESSON_A: ActivityState("completed", last_viewed=400, view_times=(400,)),
+            LESSON_C: ActivityState("completed", last_viewed=410, view_times=(410,)),
+        },
+        kcs=WEAK_C,
+    )
+    assert stuck_quizzes(learner, course) == {CHECK_C: 3}
+    assert (CHECK_C, schemas.PRACTICE_WEAK_KC) not in _codes(remediation_candidates(learner, course, 0.6))
+
+
+def test_a_released_quiz_has_no_retry_in_its_branch_because_one_more_failure_is_the_cap():
+    released = _learner(activities={CHECK_C: _failed(100, 200, 300), CHECK_A: _passed(350)}, kcs=WEAK_C)
+    branch = [(c.module_id, c.reason_code) for c in contingency_candidates(released, _course(), 0.6)
+              if c.trigger_module_id == CHECK_C]
+    assert branch and (CHECK_C, schemas.RETRY_QUIZ) not in branch
+
+
+def test_no_gain_is_not_judged_on_an_attempt_without_a_score():
+    from recommender.rules import spinning_without_gain
+    learner = _learner(
+        activities={
+            CHECK_C: ActivityState(
+                "failed", last_attempt=300, attempt_count=3, best_score=0.9, pass_fraction=0.7,
+                attempts=((100, True), (200, False), (300, False)), scores=(0.9, 0.3, None),
+            ),
+            LESSON_C: ActivityState("completed", last_viewed=250, view_times=(250,)),
+        },
+        kcs=WEAK_C,
+    )
+    assert failed_streak(learner, CHECK_C) == 2
+    assert not spinning_without_gain(learner, _course(), CHECK_C, 2)
+
+
+def test_later_evidence_of_a_concern_overrides_a_proficient_placement():
+    from recommender.rules import placed_out
+    placement = {"KC-A": {"answered": 2, "correct": 2, "level": config.PLACEMENT_SKIP_LEVEL,
+                          "placement_module_id": CHECKIN_1}}
+    fine = LearnerState("7", "simulated", 1, {}, {}, placement=placement)
+    assert placed_out(fine, _course(), "KC-A")
+    concerned = LearnerState(
+        "7", "simulated", 1, {PRACTICE_A: ActivityState("completed", last_attempt=50, attempt_count=1)},
+        {"KC-A": KCState(6, 2 / 6, 0.4, 50, "evidence_based_concern")}, placement=placement,
+    )
+    assert not placed_out(concerned, _course(), "KC-A")
+
+
+def test_the_challenge_never_takes_the_reserved_next_in_course_slot_from_a_prepare_lesson():
+    learner = _learner(
+        activities={
+            OVERVIEW: ActivityState("completed", last_viewed=10, view_times=(10,)),
+            CHECKIN_1: ActivityState("completed", last_attempt=20, attempt_count=1),
+            LESSON_A: ActivityState("completed", last_viewed=30, view_times=(30,)),
+            PRACTICE_A: ActivityState("completed", last_attempt=40, attempt_count=1),
+            CHECK_A: _passed(120),
+        },
+        kcs={**STRONG_A, "KC-B": KCState(0, None, 0.3, None, "prediction_based_concern")},
+    )
+    forward = forward_candidates(learner, _course(), config.MAX_PREPARE)
+    assert forward[0].reason_code == schemas.PREPARE_PREDICTED_DIFFICULTY
+    assert forward[1].reason_code == schemas.CONTINUE_COURSE
+    assert forward[2].module_id == CHALLENGE_A

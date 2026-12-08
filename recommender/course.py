@@ -215,7 +215,9 @@ def build_course_graph(activity_catalog, kc_activity_map, kc_names=None, kc_dime
         elif role == QUIZ_CHALLENGE:
             graph.challenge_of_kc.setdefault(row.kc_id, row.course_module_id)
     for row in practice.sort_values("kc_id", kind="mergesort").itertuples(index=False):
-        graph.kcs_of_quiz.setdefault(row.course_module_id, []).append(row.kc_id)
+        kcs = graph.kcs_of_quiz.setdefault(row.course_module_id, [])
+        if row.kc_id not in kcs:  # a repeated map row must not list a KC twice
+            kcs.append(row.kc_id)
     for activity in graph.activities:
         if graph.quiz_role(activity.module_id) == QUIZ_CHECKIN:
             graph.checkin_of_section.setdefault(activity.section, activity.module_id)

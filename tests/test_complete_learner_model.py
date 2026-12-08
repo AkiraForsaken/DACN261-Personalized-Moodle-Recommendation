@@ -430,13 +430,21 @@ def test_phase_one_cold_start_prior_is_not_flagged_as_a_concern():
     }
     prior = identify_weak_areas(pd.DataFrame([{**state, "estimator_phase": 1}]), "g").iloc[0]
     fitted = identify_weak_areas(pd.DataFrame([{**state, "estimator_phase": 2}]), "g").iloc[0]
-    trained = identify_weak_areas(pd.DataFrame([{**state, "estimator_phase": 3}]), "g").iloc[0]
+    # A promoted deep model for a learner who has answered another KC: a
+    # prediction of their own.
+    answered_elsewhere = {**state, "kc_id": "KC2", "attempt_count": 2, "evidence_count": 2,
+                          "observed_accuracy": 0.5, "estimator_phase": 3}
+    trained = identify_weak_areas(
+        pd.DataFrame([{**state, "estimator_phase": 3}, answered_elsewhere]), "g").iloc[0]
+    # The same model for a learner with no answers at all: everyone's input.
+    unseen = identify_weak_areas(pd.DataFrame([{**state, "estimator_phase": 3}]), "g").iloc[0]
 
     assert prior["concern_status"] == "insufficient_evidence"
     assert "shared" in prior["reason"]
     # Fitted BKT's prior is also one value per KC for every new learner.
     assert fitted["concern_status"] == "insufficient_evidence"
     assert trained["concern_status"] == "prediction_based_concern"
+    assert unseen["concern_status"] == "insufficient_evidence"
 
 
 # ------------------------------------------------------- profile / snapshots

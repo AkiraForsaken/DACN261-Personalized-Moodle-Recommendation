@@ -127,3 +127,17 @@ def test_a_real_learner_active_today_does_not_make_simulated_learners_look_away(
     assert reference_time(inputs, "simulated") == 100 * DAY
     assert reference_time(inputs, "moodle_collector") == 400 * DAY
     assert schemas.REFRESH_AFTER_ABSENCE not in [code for _, code in _codes(recommend(learner, inputs))]
+
+
+def test_a_real_learner_alone_is_measured_against_the_build_time_not_their_own_last_answer():
+    """A per-learner refresh (or a class back from a break): the only real
+    learner in the export must not be their own "now"."""
+    import pandas as pd
+    learner, now = _away(config.ABSENCE_DAYS + 3)
+    inputs = replace(_inputs(learner), generated_at=pd.Timestamp(now, unit="s", tz="UTC").isoformat())
+    assert reference_time(inputs, "moodle_collector") == now
+    assert _codes(recommend(learner, inputs))[0][1] == schemas.REFRESH_AFTER_ABSENCE
+    # Simulated learners keep their cohort's own "now" (a backdated cohort).
+    simulated = replace(learner, population="simulated")
+    cohort = replace(_inputs(simulated), generated_at=inputs.generated_at)
+    assert reference_time(cohort, "simulated") == simulated.last_active

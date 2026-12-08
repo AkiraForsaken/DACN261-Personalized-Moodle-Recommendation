@@ -728,3 +728,13 @@ def test_the_php_window_picks_what_the_python_window_picks():
 
     cases = json.loads(FIXTURE.read_text())["cases"]
     assert json.loads(result.stdout) == [case["expected"] for case in cases]
+
+
+def test_a_prepare_lesson_after_a_few_answers_does_not_say_not_based_on_your_answers():
+    learner = _learner(
+        phase=1, kcs={"KC-A": KCState(2, 0.0, 0.30, 100, "prediction_based_concern")}
+    )
+    frame = recommend_all(_inputs(learner))
+    row = frame[frame["reason_code"].eq(schemas.PREPARE_PREDICTED_DIFFICULTY)].iloc[0]
+    assert "not based on your answers" not in row["reason_text"]
+    assert "0 of 2 questions" in row["reason_text"]

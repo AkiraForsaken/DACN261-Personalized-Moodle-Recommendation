@@ -92,7 +92,8 @@ def resolve_cutoff(as_of, events: Optional[pd.DataFrame] = None) -> Cutoff:
     if as_of is None:
         return None
     if isinstance(as_of, Mapping):
-        return {int(k): _resolve_scalar(v, events) for k, v in as_of.items()}
+        # Learner ids are text everywhere downstream (Moodle ids and others).
+        return {str(k): _resolve_scalar(v, events) for k, v in as_of.items()}
     return _resolve_scalar(as_of, events)
 
 
@@ -106,7 +107,11 @@ def _before(
             f"Cannot apply as_of: column '{time_col}' is missing, so rows cannot be placed in time."
         )
     t = pd.to_numeric(df[time_col], errors="coerce")
-    limit = df["learner_id"].map(cutoff) if isinstance(cutoff, dict) else cutoff
+    limit = (
+        df["learner_id"].astype(str).map(cutoff).astype(float)
+        if isinstance(cutoff, dict)
+        else cutoff
+    )
     # NaN time or NaN limit (learner not in mapping) compares False -> row is dropped
     return df[(t < limit).to_numpy()]
 

@@ -136,6 +136,8 @@ class RecommenderInputs:
     as_of: str | None
     mapping_version: str | None
     input_files: dict  # name -> {"path", "sha256"} for the manifest
+    # When the learner-model build was made (ISO-8601), None if unknown.
+    generated_at: str | None = None
 
 
 def sha256_file(path):
@@ -374,4 +376,5 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
         as_of=manifest.get("as_of"),
         mapping_version=manifest.get("mapping", {}).get("version"),
         input_files=input_files,
+        generated_at=manifest.get("generated_at"),
     )

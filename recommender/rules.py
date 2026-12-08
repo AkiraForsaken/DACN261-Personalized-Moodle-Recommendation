@@ -235,8 +235,12 @@ def spinning_without_gain(learner, course, quiz_module, streak):
     if streak < config.STUCK_NO_GAIN_FAILS or not CONTEXT_RULES.get():
         return False
     state = learner.activity(quiz_module)
-    scores = [v for v in (state.scores if state else ()) if v is not None]
-    if len(scores) < 2 or scores[-1] > scores[-2]:
+    # ``scores`` is aligned with ``attempts``: compare the last two attempts
+    # themselves, and do not judge "no gain" when either score is unknown.
+    if state is None or len(state.scores) < 2 or len(state.attempts) < 2:
+        return False
+    previous_score, latest_score = state.scores[-2], state.scores[-1]
+    if previous_score is None or latest_score is None or latest_score > previous_score:
         return False
     previous, latest = state.attempts[-2][0], state.attempts[-1][0]
     return any(
@@ -497,7 +501,9 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
                     evidence=_kc_evidence(kc_id, state),
                 )
             )
-        elif quiz_module is not None:
+        elif quiz_module is not None and quiz_module not in stuck:
+            # A check quiz at the retry cap is never offered again as
+            # practice: without a separate practice quiz the KC waits.
             best = practice.get(quiz_module)
             if best is None or accuracy < best[0]:
                 practice[quiz_module] = (accuracy, kc_id, state)
@@ -563,10 +569,15 @@ def placed_out(learner, course, kc_id):
     True when every placement answer on the KC was right (level
     ``config.PLACEMENT_SKIP_LEVEL``) and the KC's check quiz has no attempt
     yet: lesson and practice are then skipped and the check is offered
-    directly. After a failed check the normal remediation takes over.
+    directly. After a failed check the normal remediation takes over, and so
+    it does when later answers (a practice quiz) make the KC an evidence-based
+    concern: the placement no longer speaks for the KC.
     """
     result = learner.placement.get(kc_id)
     if result is None or result["level"] != config.PLACEMENT_SKIP_LEVEL:
+        return False
+    kc_state = learner.kcs.get(kc_id)
+    if kc_state is not None and kc_state.concern == EVIDENCE_CONCERN:
         return False
     check = course.quiz_of_kc.get(kc_id)
     if check is None:
@@ -703,7 +714,14 @@ def forward_candidates(learner, course, max_prepare):
         )
     challenges = challenge_candidates(learner, course)
     if challenges:
-        position = 1 if candidates else 0
+        # Second among the onward items (prepare lessons have their own slot):
+        # ranking keeps one onward slot, which stays with the next course item.
+        first_onward = next(
+            (i for i, c in enumerate(candidates)
+             if c.reason_code != schemas.PREPARE_PREDICTED_DIFFICULTY),
+            None,
+        )
+        position = len(candidates) if first_onward is None else first_onward + 1
         candidates[position:position] = challenges
     return candidates
 
@@ -759,10 +777,11 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
         state = learner.activity(quiz_module)
         failed_now = state is not None and state.status == STATUS_FAILED
         # Failing once more reaches the cap: the branch then has no retry row.
+        # A quiz released by passing another check keeps its streak, so one
+        # more failure puts it straight back at the cap.
         at_cap_next = (
             failed_now
             and failed_streak(learner, quiz_module) + 1 >= config.MAX_FAILED_CHECK_ATTEMPTS
-            and not _released(learner, course, quiz_module)
         )
         base = {"quiz_module_id": quiz_module, "contingent": True}
         lessons = []
@@ -819,8 +838,11 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
                 learner, course, quiz_module, [(kc, None) for kc in revise], since=None
             )
         ]
-        # Lesson, then its practice, then earlier units, then the rest.
-        branch = lessons[:1] + practices[:1] + prerequisites + lessons[1:] + practices[1:]
+        # Lesson, then that KC's own practice, then earlier units, then the rest.
+        first_kc = lessons[0].kc_id if lessons else None
+        head = lessons[:1] + [p for p in practices if p.kc_id == first_kc]
+        rest = lessons[1:] + [p for p in practices if p.kc_id != first_kc]
+        branch = head + prerequisites + rest
         if not at_cap_next:
             branch.append(
                 Candidate(

@@ -135,6 +135,12 @@ def reason_text(candidate, course):
             "Try these harder questions on it."
         )
     if code == schemas.PREPARE_PREDICTED_DIFFICULTY:
+        if answers:
+            # A few answers (fewer than an evidence-based judgement needs).
+            return (
+                f"Early estimate (you answered {answers} on {kc} correctly so far): "
+                f"{kc} may be difficult for you. Read this lesson before you start {quiz_name}."
+            )
         return (
             f"Estimate, not based on your answers: {kc} may be difficult for you. "
             f"Read this lesson before you start {quiz_name}."

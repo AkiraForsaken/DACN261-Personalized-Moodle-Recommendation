@@ -77,8 +77,9 @@ SOURCE_VIEWS = "views"
 _COMPLETE, _COMPLETE_PASS, _COMPLETE_FAIL, _COMPLETE_FAIL_HIDDEN = 1, 2, 3, 4
 _VIEW_CATEGORY = "content_view"
 # Quiz roles (collector.collect_activities.quiz_role) that have no pass mark
-# and are complete after any finished attempt.
-ATTEMPT_COMPLETES_ROLES = ("practice", "checkin", "review", "challenge")
+# and are complete after any finished attempt (a placement quiz included: it
+# gates its unit until it is complete, whatever the score).
+ATTEMPT_COMPLETES_ROLES = ("practice", "checkin", "review", "challenge", "placement")
 _SCORE_TOLERANCE = 1e-9
 
 
@@ -340,5 +341,8 @@ def build_quiz_attempt_history(quizzes, activities):
     history = history.sort_values(["learner_id", "finished", "course_module_id"], kind="mergesort")
     history["finished_at"] = history["finished"].map(_iso)
     passed = history["normalized_score"] + _SCORE_TOLERANCE >= history["pass_fraction"]
-    history["passed"] = passed.astype("Int64").where(history["pass_fraction"].notna())
+    # Unknown when the quiz has no pass mark or the attempt is not graded yet.
+    history["passed"] = passed.astype("Int64").where(
+        history["pass_fraction"].notna() & history["normalized_score"].notna()
+    )
     return history[QUIZ_ATTEMPT_COLUMNS].reset_index(drop=True)

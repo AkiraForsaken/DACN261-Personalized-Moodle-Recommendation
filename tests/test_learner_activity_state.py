@@ -194,3 +194,11 @@ def test_a_quiz_without_pass_mark_is_completed_by_an_attempt_when_its_role_says_
     check = _activities().assign(quiz_role=["", "", "check"])
     failed, _ = _state(attempts=[_attempt(7, 100, 0.25)], activities=check)
     assert failed.loc[("7", 12), "status"] == "failed"
+
+
+def test_a_finished_placement_quiz_is_complete_when_rebuilt_from_attempts():
+    placement = _activities(pass_fraction=None).assign(quiz_role=["", "", "placement"])
+    rebuilt, _ = _state(attempts=[_attempt(7, 100, 0.5)], activities=placement)
+    assert (rebuilt.loc[("7", 12), "status"], rebuilt.loc[("7", 12), "status_source"]) == (
+        "completed", "attempts",
+    )
