@@ -71,7 +71,7 @@ def _classify(attempts, observed, predicted, is_shared_prior=False):
     if is_shared_prior:
         return (
             "insufficient_evidence",
-            "No answers on this KC yet; the estimate is the BKT prior shared "
+            "No answers on this KC yet; the estimate is the cold-start prior shared "
             "by every new learner, not a signal about this learner",
         )
     if predicted is not None and predicted < LOW_PREDICTED_CORRECTNESS:

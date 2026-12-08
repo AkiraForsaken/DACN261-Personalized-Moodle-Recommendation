@@ -37,6 +37,10 @@ SITE_ENV = "MICROLEARNING_SITE"
 COURSE_ENV = "MOODLE_COURSE_ID"
 DEFAULT_SITE = "local"
 COURSE_FILE = "course.json"
+# The learner populations (learner_roster.csv is_simulated): real Moodle
+# accounts and simulated learners. Every package labels learners with these.
+REAL_POPULATION = "moodle_collector"
+SIMULATED_POPULATION = "simulated"
 
 
 class WorkspaceError(ValueError):

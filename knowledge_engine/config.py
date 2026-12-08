@@ -6,6 +6,8 @@ learner data, and the thesis must not present them as empirically optimised.
 
 from pathlib import Path
 
+from course_workspace import REAL_POPULATION, SIMULATED_POPULATION
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Course data, knowledge states, the active-model record and the course's deep
 # model all live in the course workspace (see course_workspace): the command
@@ -19,8 +21,8 @@ SIMULATION_MANIFEST_NAME = "simulation_manifest.json"
 # Attempt-plan manifest written by `moodle_setup simulate-learners`.
 PLAN_MANIFEST_NAME = "simulation_plan_manifest.json"
 
-MOODLE_POPULATION = "moodle_collector"
-SIMULATED_POPULATION = "simulated"
+# Shared with every package: course_workspace defines the population names.
+MOODLE_POPULATION = REAL_POPULATION
 # Label of a cohort (never of a learner) that holds both populations.
 MIXED_COHORT = "mixed"
 

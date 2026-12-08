@@ -1,5 +1,6 @@
 """Produce the learner-by-KC knowledge states for one data directory."""
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,27 +24,19 @@ from .schemas import KNOWLEDGE_STATE_COLUMNS, validate_states
 ESTIMATORS = ("bkt", "deep")
 
 
-def choose_estimator(active_model, population, mapping_version):
-    """Return ``("deep" | "bkt", reason)`` for the learners of one population.
+@dataclass(frozen=True)
+class EstimatorDecision:
+    """How the learners of one population are scored.
 
-    The promoted deep model is used only for the population and question
-    mapping it was trained on. Anything else falls back to BKT, so a model
-    trained on simulated learners is never applied to real ones, and a changed
-    question bank forces a retrain instead of silent mis-scoring.
+    ``estimator`` is ``deep``, ``bkt_fitted`` or ``bkt``; ``phase`` is the
+    stage written to every row (1 cold start, 2 trained, 3 promoted);
+    ``bkt_params`` holds the fitted per-KC parameters of ``bkt_fitted``.
     """
-    if active_model.get("phase") != 3:
-        return "bkt", active_model.get("reason", "no promoted deep model")
-    if active_model.get("training_population") != population:
-        return "bkt", (
-            f"the promoted model was trained on {active_model.get('training_population')!r} "
-            f"data, not {population!r}"
-        )
-    if not _same_mapping(active_model, mapping_version):
-        return (
-            "bkt",
-            "the question-to-KC mapping changed since training; retrain required",
-        )
-    return "deep", active_model.get("reason", "promoted deep model")
+
+    estimator: str
+    phase: int
+    reason: str
+    bkt_params: dict | None = None
 
 
 def _same_mapping(active_model, mapping_version):
@@ -53,21 +46,13 @@ def _same_mapping(active_model, mapping_version):
     return recorded is not None and mapping_version is not None and recorded == mapping_version
 
 
-def fitted_bkt_params(active_model, population, mapping_version, kt_dir):
-    """Per-KC BKT parameters for this population, or None (default BKT).
-
-    Fitted parameters apply, like a promoted deep model, only to the population
-    and question mapping they were fitted on.
-    """
+def _load_fitted_params(active_model, kt_dir):
     relative = active_model.get("bkt_parameters_file")
-    if (
-        not relative
-        or active_model.get("estimator") != "bkt_fitted"
-        or active_model.get("training_population") != population
-        or not _same_mapping(active_model, mapping_version)
-        or kt_dir is None
-    ):
-        return None
+    if not relative or kt_dir is None:
+        raise ValueError(
+            "active_model.json puts fitted BKT in charge but names no parameters "
+            "file or kt/ folder; retrain or restore the course's kt/ folder"
+        )
     path = Path(kt_dir) / relative
     if not path.is_file():
         # The decision record says fitted BKT is in charge: scoring these
@@ -79,40 +64,54 @@ def fitted_bkt_params(active_model, population, mapping_version, kt_dir):
     return bkt.load_fitted_params(path)
 
 
-def bkt_stage(active_model, population, mapping_version, force_estimator=None):
-    """The stage (``estimator_phase``) of BKT rows for one population.
+def resolve_estimator(
+    active_model, population, mapping_version, kt_dir=None, force_estimator=None
+):
+    """The :class:`EstimatorDecision` for the learners of one population.
 
-    2 (trained) when training ran on this population and question mapping, so
-    its BKT is fitted BKT, or default BKT because fitting did not raise the
-    held-out AUC. 1 (cold start) otherwise: no training yet, another population
-    (real accounts in a course trained on simulated learners), a changed
-    mapping, or default BKT requested explicitly.
+    Whatever training produced (a promoted deep model, fitted BKT, or default
+    BKT because fitting did not raise the held-out AUC) applies only to the
+    population and question mapping it was trained on. Everyone else gets
+    default BKT at stage 1, so a model trained on simulated learners is never
+    applied to real ones, and a changed question bank forces a retrain instead
+    of silent mis-scoring.
+
+    ``force_estimator="bkt"`` asks for default BKT at stage 1; ``"deep"``
+    raises unless the deep model is entitled to this population.
     """
-    trained = (
-        int(active_model.get("phase") or 1) >= 2
-        and active_model.get("training_population") == population
-        and _same_mapping(active_model, mapping_version)
-    )
-    return 2 if trained and force_estimator is None else 1
-
-
-def _decide(active_model, populations, mapping_version, force_estimator):
-    """``{population: (estimator, reason)}`` for every population present."""
     if force_estimator is not None and force_estimator not in ESTIMATORS:
         raise ValueError(
             f"force_estimator must be one of {ESTIMATORS}, got {force_estimator!r}"
         )
-    decisions = {}
-    for population in sorted(set(populations)):
-        chosen, reason = choose_estimator(active_model, population, mapping_version)
-        if force_estimator is not None and chosen != force_estimator:
-            if force_estimator == "deep":
-                raise ValueError(
-                    f"The deep model cannot be forced for {population!r} learners: {reason}"
-                )
-            chosen, reason = "bkt", "BKT was requested explicitly (force_estimator)"
-        decisions[population] = (chosen, reason)
-    return decisions
+    recorded = int(active_model.get("phase") or 1)
+    trained_on = active_model.get("training_population")
+    trained_here = (
+        recorded >= 2
+        and trained_on == population
+        and _same_mapping(active_model, mapping_version)
+    )
+    if trained_here:
+        why = active_model.get("reason", "trained on this course")
+    elif recorded >= 2 and trained_on is not None and trained_on != population:
+        why = f"the course's estimator was trained on {trained_on!r} data, not {population!r}"
+    elif recorded >= 2 and trained_on == population:
+        why = "the question-to-KC mapping changed since training; retrain required"
+    else:
+        why = active_model.get("reason", "no promoted deep model")
+
+    if force_estimator == "bkt":
+        return EstimatorDecision("bkt", 1, "BKT was requested explicitly (force_estimator)")
+    if trained_here and recorded == 3:
+        return EstimatorDecision("deep", 3, why)
+    if force_estimator == "deep":
+        raise ValueError(f"The deep model cannot be forced for {population!r} learners: {why}")
+    if not trained_here:
+        return EstimatorDecision("bkt", 1, why)
+    if active_model.get("estimator") == "bkt_fitted":
+        return EstimatorDecision(
+            "bkt_fitted", 2, why, _load_fitted_params(active_model, kt_dir)
+        )
+    return EstimatorDecision("bkt", 2, why)
 
 
 def estimate(
@@ -126,7 +125,7 @@ def estimate(
 ):
     """Write ``learner_kc_state.csv`` and its manifest; return the states.
 
-    The estimator is chosen per learner population (see ``choose_estimator``).
+    The estimator is chosen per learner population (see ``resolve_estimator``).
     In a cohort that mixes real and simulated learners, each learner is scored
     by the estimator its own population is entitled to, and every row carries
     that learner's ``source_population``.
@@ -158,30 +157,32 @@ def estimate(
         """The roster's label for the learner, else the directory's."""
         return labelled.get(str(learner_id), default_population)
 
+    course_kt = (
+        kt_dir if kt_dir is not None
+        else (course_kt_dir(active_model_file) if active_model_file is not None else None)
+    )
     # A course with no learner yet still gets a (default-population) decision.
     present = {population(learner_id) for learner_id in learner_ids} or {
         default_population
     }
-    decisions = _decide(active, present, mapping_version, force_estimator)
-    deep_populations = {p for p, (chosen, _) in decisions.items() if chosen == "deep"}
+    decisions = {
+        group: resolve_estimator(active, group, mapping_version, course_kt, force_estimator)
+        for group in sorted(present)
+    }
+    deep_populations = {p for p, d in decisions.items() if d.estimator == "deep"}
 
     frames = []
     if deep_populations:
-        deep_learners = [lid for lid in learner_ids if population(lid) in deep_populations]
+        # Only the learners of this export whose population the model was
+        # promoted for are scored (one learner in a per-learner refresh).
         deep_states = deep.estimate_states(
             data_dir,
             output_dir / "deep_export",
-            kt_dir if kt_dir is not None else course_kt_dir(active_model_file),
+            course_kt,
             as_of=as_of_iso,
             mapping_version=mapping_version,
-            learner_ids=deep_learners,
+            learner_ids=[lid for lid in learner_ids if population(lid) in deep_populations],
         )
-        # Only the learners asked for are scored; the filter is a safeguard.
-        current = set(map(str, learner_ids))
-        keep = deep_states["learner_id"].astype(str).isin(current) & deep_states[
-            "learner_id"
-        ].map(population).isin(deep_populations)
-        deep_states = deep_states.loc[keep].copy()
         temperature = (active.get("calibration") or {}).get("temperature")
         if temperature:
             # Temperature scaling fitted on the validation learners (phase.run_gate).
@@ -199,20 +200,11 @@ def estimate(
         for learner_id in learner_ids
         if population(learner_id) not in deep_populations
     ]
-    course_kt = (
-        kt_dir if kt_dir is not None
-        else (course_kt_dir(active_model_file) if active_model_file is not None else None)
-    )
-    fitted_used = {}
     if bkt_learners or not deep_populations:
         catalog = load_kc_catalog(data_dir)
         for bkt_population in sorted({population(l) for l in bkt_learners} or {default_population}):
+            decision = decisions[bkt_population]
             members = [l for l in bkt_learners if population(l) == bkt_population]
-            fitted = (
-                None if force_estimator == "bkt"
-                else fitted_bkt_params(active, bkt_population, mapping_version, course_kt)
-            )
-            fitted_used[bkt_population] = fitted is not None
             bkt_states = bkt.estimate_states(
                 events[events["learner_id"].astype(str).isin(members)],
                 catalog,
@@ -220,11 +212,9 @@ def estimate(
                 inference_timestamp,
                 as_of=as_of_iso,
                 mapping_version=mapping_version,
-                params_by_kc=fitted,
+                params_by_kc=decision.bkt_params,
             )
-            bkt_states["estimator_phase"] = bkt_stage(
-                active, bkt_population, mapping_version, force_estimator
-            )
+            bkt_states["estimator_phase"] = decision.phase
             frames.append(bkt_states)
 
     frames = [frame for frame in frames if len(frame)] or frames[:1]
@@ -243,13 +233,11 @@ def estimate(
     states.to_csv(output_dir / config.STATE_FILE_NAME, index=False)
 
     by_population = {}
-    for population, (chosen, reason) in decisions.items():
+    for population, decision in decisions.items():
         rows = states[states["source_population"].eq(population)]
         by_population[population] = {
-            "estimator": (
-                "bkt_fitted" if chosen == "bkt" and fitted_used.get(population) else chosen
-            ),
-            "estimator_reason": reason,
+            "estimator": decision.estimator,
+            "estimator_reason": decision.reason,
             "estimator_phase": (
                 int(rows["estimator_phase"].iloc[0]) if len(rows) else None
             ),

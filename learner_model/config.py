@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from course_workspace import REAL_POPULATION, SIMULATED_POPULATION
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Inputs and outputs live in the course workspace (see course_workspace): the
 # collector export (data/), the knowledge engine's learner_kc_state.csv (the
@@ -15,8 +17,8 @@ ROSTER_FILE = "learner_roster.csv"
 # is simulated is the roster's `is_simulated` column; the manifest alone only
 # decides the label of learners the roster does not label.
 SIMULATION_MANIFEST_NAME = "simulation_manifest.json"
-MOODLE_POPULATION = "moodle_collector"
-SIMULATED_POPULATION = "simulated"
+# Shared with every package: course_workspace defines the population names.
+MOODLE_POPULATION = REAL_POPULATION
 # Label of a cohort (never of a learner) that holds both populations.
 MIXED_COHORT = "mixed"
 

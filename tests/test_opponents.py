@@ -97,16 +97,26 @@ def test_estimate_states_uses_fitted_params_per_kc():
 
 
 def test_fitted_params_are_used_only_for_their_population(tmp_path):
-    from knowledge_engine.estimate import fitted_bkt_params
+    from knowledge_engine.estimate import resolve_estimator
 
     (tmp_path / "artifacts").mkdir()
     (tmp_path / "artifacts" / "bkt_fitted.json").write_text(json.dumps({
         "params_by_kc": {"K1": {"p_init": 0.5, "p_learn": 0.1, "p_slip": 0.1,
                                 "p_guess": 0.2, "p_forget": 0.0}}
     }))
-    active = {"estimator": "bkt_fitted", "training_population": "simulated",
+    active = {"phase": 2, "estimator": "bkt_fitted", "training_population": "simulated",
               "mapping_version": "m1", "bkt_parameters_file": "artifacts/bkt_fitted.json"}
-    assert fitted_bkt_params(active, "simulated", "m1", tmp_path)["K1"].p_init == 0.5
-    assert fitted_bkt_params(active, "moodle_collector", "m1", tmp_path) is None
-    assert fitted_bkt_params(active, "simulated", "m2", tmp_path) is None
-    assert fitted_bkt_params({**active, "estimator": "akt"}, "simulated", "m1", tmp_path) is None
+    fitted = resolve_estimator(active, "simulated", "m1", tmp_path)
+    assert (fitted.estimator, fitted.phase) == ("bkt_fitted", 2)
+    assert fitted.bkt_params["K1"].p_init == 0.5
+    for decision in (
+        resolve_estimator(active, "moodle_collector", "m1", tmp_path),
+        resolve_estimator(active, "simulated", "m2", tmp_path),
+    ):
+        assert (decision.estimator, decision.phase, decision.bkt_params) == ("bkt", 1, None)
+    # Training kept default BKT (fitting did not help): still stage 2.
+    kept = resolve_estimator({**active, "estimator": "bkt"}, "simulated", "m1", tmp_path)
+    assert (kept.estimator, kept.phase, kept.bkt_params) == ("bkt", 2, None)
+    # Fitted BKT in charge without a kt/ folder fails instead of reporting stage 2.
+    with pytest.raises(ValueError, match="fitted BKT"):
+        resolve_estimator(active, "simulated", "m1", None)

@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from knowledge_engine import bkt, config, deep, phase, simulator
-from knowledge_engine.estimate import choose_estimator, estimate
+from knowledge_engine.estimate import EstimatorDecision, estimate, resolve_estimator
 from knowledge_engine.schemas import KNOWLEDGE_STATE_COLUMNS, validate_states
 from collector.collect_question_answers import ANSWER_EVENT_COLUMNS, ROSTER_COLUMNS
 
@@ -199,16 +199,25 @@ def test_promoted_model_is_only_used_for_the_data_it_was_trained_on():
         "mapping_version": "map-1",
         "reason": "passed the gate",
     }
-    assert choose_estimator(promoted, config.SIMULATED_POPULATION, "map-1") == (
-        "deep",
-        "passed the gate",
+    assert resolve_estimator(promoted, config.SIMULATED_POPULATION, "map-1") == (
+        EstimatorDecision("deep", 3, "passed the gate")
     )
     # Never apply a model trained on simulated learners to real ones.
-    assert choose_estimator(promoted, config.MOODLE_POPULATION, "map-1")[0] == "bkt"
+    real = resolve_estimator(promoted, config.MOODLE_POPULATION, "map-1")
+    assert (real.estimator, real.phase) == ("bkt", 1)
     # A changed question bank means the model must be retrained first.
-    assert choose_estimator(promoted, config.SIMULATED_POPULATION, "map-2")[0] == "bkt"
-    assert choose_estimator({"phase": 2, "reason": "gate failed"}, "x", "y") == ("bkt", "gate failed")
-    assert choose_estimator(phase.load_active_model("/no/such/file.json"), "x", "y")[0] == "bkt"
+    changed = resolve_estimator(promoted, config.SIMULATED_POPULATION, "map-2")
+    assert (changed.estimator, changed.phase) == ("bkt", 1)
+    assert "retrain required" in changed.reason
+    assert resolve_estimator({"phase": 2, "reason": "gate failed"}, "x", "y") == (
+        EstimatorDecision("bkt", 1, "gate failed")
+    )
+    assert resolve_estimator(phase.load_active_model("/no/such/file.json"), "x", "y").phase == 1
+    # Asking for default BKT gives stage 1 even where the deep model is entitled.
+    forced = resolve_estimator(promoted, config.SIMULATED_POPULATION, "map-1", force_estimator="bkt")
+    assert (forced.estimator, forced.phase) == ("bkt", 1)
+    with pytest.raises(ValueError, match="cannot be forced"):
+        resolve_estimator(promoted, config.MOODLE_POPULATION, "map-1", force_estimator="deep")
 
 
 def _mixed_course_dir(path):
@@ -252,12 +261,20 @@ def _promoted(tmp_path, population=config.SIMULATED_POPULATION):
     return path
 
 
-def _fake_deep_states(data_dir, work_dir, kt_dir=None, as_of=None, mapping_version=None, **_):
-    """Stand-in for the deep export: it scores EVERY learner in the directory."""
+DEEP_CALLS = []
+
+
+def _fake_deep_states(
+    data_dir, work_dir, kt_dir=None, as_of=None, mapping_version=None, learner_ids=None, **_
+):
+    """Stand-in for the deep export: like export_states, it scores exactly the
+    learners it is given, and records them."""
+    DEEP_CALLS.append(list(learner_ids))
+    events = phase.load_answer_events(data_dir)
     rows = bkt.estimate_states(
-        phase.load_answer_events(data_dir),
+        events[events["learner_id"].astype(str).isin(learner_ids)],
         phase.load_kc_catalog(data_dir),
-        ["7", "8", "9"],
+        list(learner_ids),
         "2026-01-02T00:00:00+00:00",
         mapping_version=mapping_version,
     ).copy()
@@ -289,10 +306,13 @@ def test_real_learner_in_a_mixed_cohort_is_not_scored_by_the_simulated_model(
     """The bug this guards: one SIM- account made every learner 'simulated'."""
     data_dir = _mixed_course_dir(tmp_path / "data")
     monkeypatch.setattr(deep, "estimate_states", _fake_deep_states)
+    DEEP_CALLS.clear()
 
     states = estimate(
         data_dir, tmp_path / "states", active_model_file=_promoted(tmp_path)
     )
+    # The real learner 7 is never handed to the simulated-trained model.
+    assert DEEP_CALLS == [["8", "9"]]
 
     assert not states.duplicated(["learner_id", "kc_id"]).any()
     assert len(states) == 6  # 3 learners x 2 KCs, each learner scored once
@@ -522,16 +542,18 @@ def test_simulator_never_deletes_a_moodle_export_that_holds_simulated_accounts(t
 
 
 def test_a_promoted_model_scores_only_the_learners_of_this_export(tmp_path, monkeypatch):
-    """A per-learner refresh holds one learner; the deep export also scores the
-    rest of its training split, which must not leak into the states."""
+    """A per-learner refresh holds one learner: the deep export is asked for
+    that learner only, not the rest of its training split."""
     data_dir = _course_dir(tmp_path / "one", events=[("8", 1, "KC-G1", 100, 0)], roster=("8",))
     pd.DataFrame({"learner_id": ["8"], "course_id": 2, "enrol_start_unix": 0,
                   "enrol_end_unix": 0, "is_simulated": [1]}).to_csv(
         data_dir / "learner_roster.csv", index=False)
     (data_dir / config.SIMULATION_MANIFEST_NAME).write_text("{}", encoding="utf-8")
     monkeypatch.setattr(deep, "estimate_states", _fake_deep_states)
+    DEEP_CALLS.clear()
 
     states = estimate(data_dir, tmp_path / "states", active_model_file=_promoted(tmp_path))
+    assert DEEP_CALLS == [["8"]]
     assert set(states["learner_id"]) == {"8"}
 
 
