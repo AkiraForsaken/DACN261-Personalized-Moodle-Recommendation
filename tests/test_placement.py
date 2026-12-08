@@ -158,3 +158,29 @@ def test_no_placement_quiz_gives_an_empty_table():
     answers = pd.DataFrame(columns=["learner_id", "quiz_id", "quiz_attempt_id", "kc_id",
                                     "correct", "timestamp"])
     assert build_placement(answers, catalog).empty
+
+
+def test_an_ungraded_or_unmapped_placement_answer_is_left_out_not_counted_wrong():
+    """A missing grade or KC says nothing about placement: 2 of 2 stays proficient."""
+    quiz_1 = PLACEMENT_1 + 1000
+    answers = pd.DataFrame(
+        [
+            ("7", quiz_1, 1, "KC-A", 1, 100), ("7", quiz_1, 1, "KC-A", 1, 101),
+            ("7", quiz_1, 1, "KC-A", None, 102),  # not graded
+            ("7", quiz_1, 1, None, 0, 103),  # question without a KC
+            ("7", quiz_1, 1, " ", 0, 104),  # empty KC id
+        ],
+        columns=["learner_id", "quiz_id", "quiz_attempt_id", "kc_id", "correct", "timestamp"],
+    )
+    frame = build_placement(answers, CATALOG)
+    assert [(r["kc_id"], r["answered"], r["correct"], r["placement_level"])
+            for r in frame.to_dict("records")] == [("KC-A", 2, 2, "proficient")]
+
+
+def test_placement_needs_its_columns():
+    answers = pd.DataFrame([("7", PLACEMENT_1 + 1000, "KC-A", 1)],
+                           columns=["learner_id", "quiz_id", "kc_id", "correct"])
+    import pytest
+
+    with pytest.raises(ValueError, match="quiz_attempt_id"):
+        build_placement(answers, CATALOG)

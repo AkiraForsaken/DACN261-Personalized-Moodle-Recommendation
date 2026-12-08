@@ -30,9 +30,11 @@ exported by the collector; no benchmark concept map is involved.
   activity whose **course-module ID number** equals a `kc_id` is that KC's
   learning resource. Quiz ID numbers are ignored.
 - A quiz's **role** is its course-module ID number prefix (`CHECK-`,
-  `PRACTICE-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`; none = check), read into
-  `activity_catalog.csv` (`quiz_role`). Only check quizzes count as "the KC's
-  quiz" for retries and for "is the KC checked".
+  `PRACTICE-`, `PLACEMENT-`, `CHECKIN-`, `REVIEW-`, `CHALLENGE-`; none =
+  check), read into `activity_catalog.csv` (`quiz_role`). Only check quizzes
+  count as "the KC's quiz" for retries and for "is the KC checked". A
+  placement quiz (`PLACEMENT-U<n>`) opens unit n and gates its other
+  activities; its answers are ordinary evidence.
 - Optional **question tags** give each question's authored difficulty
   (`ml-difficulty-N`), item set (`ml-check` / `ml-pool`) and level
   (`ml-cefr-xx`), written to `question_metadata.csv`. They do not change the

@@ -43,6 +43,11 @@ COLUMNS = [
 ]
 
 
+REQUIRED_ANSWER_COLUMNS = {
+    "learner_id", "kc_id", "quiz_id", "timestamp", "correct", "quiz_attempt_id",
+}
+
+
 def _empty():
     return pd.DataFrame(columns=COLUMNS)
 
@@ -56,6 +61,7 @@ def placement_quizzes(activities):
         activities["activity_type"].astype(str).eq("quiz")
         & activities["quiz_role"].fillna("").astype(str).eq(PLACEMENT_ROLE)
     ]
+    rows = rows.dropna(subset=["activity_id", "course_module_id", "section_number"])
     return {
         int(quiz_id): (int(module_id), int(section), "" if pd.isna(topic) else str(topic))
         for quiz_id, module_id, section, topic in zip(
@@ -75,12 +81,21 @@ def build_placement(answers, activities, as_of_unix=None):
     quizzes = placement_quizzes(activities)
     if not quizzes or answers is None or answers.empty:
         return _empty()
+    missing = sorted(REQUIRED_ANSWER_COLUMNS - set(answers.columns))
+    if missing:
+        raise ValueError(f"Answer events lack the columns placement needs: {missing}")
     frame = answers.assign(
         quiz_id=pd.to_numeric(answers["quiz_id"], errors="coerce"),
         timestamp=pd.to_numeric(answers["timestamp"], errors="coerce"),
-        correct=pd.to_numeric(answers["correct"], errors="coerce").fillna(0),
+        correct=pd.to_numeric(answers["correct"], errors="coerce"),
         quiz_attempt_id=pd.to_numeric(answers["quiz_attempt_id"], errors="coerce"),
     )
+    # An answer without a KC (unmapped question), a time, an attempt or a
+    # grade says nothing about a KC's placement: left out, not counted wrong.
+    frame = frame.dropna(
+        subset=["learner_id", "kc_id", "quiz_id", "timestamp", "correct", "quiz_attempt_id"]
+    )
+    frame = frame[frame["kc_id"].astype(str).str.strip().ne("")]
     frame = frame[frame["quiz_id"].isin(list(quizzes))]
     if as_of_unix is not None:
         frame = frame[frame["timestamp"] < float(as_of_unix)]

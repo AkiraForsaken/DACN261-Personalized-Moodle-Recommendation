@@ -151,7 +151,10 @@ def validate_recommendations(frame, known_modules=None, known_learners=None, top
     frame = frame[RECOMMENDATION_COLUMNS]
     if frame.empty:
         return frame
-    required = ["learner_id", "rank", "course_module_id", "reason_code", "reason_text", "basis"]
+    required = [
+        "learner_id", "rank", "group", "course_module_id", "reason_code", "reason_text",
+        "basis", "evidence",
+    ]
     if frame[required].isna().any().any():
         raise ValueError(f"Recommendations need a value in each of {required}")
     if frame.duplicated(["learner_id", "rank"]).any():

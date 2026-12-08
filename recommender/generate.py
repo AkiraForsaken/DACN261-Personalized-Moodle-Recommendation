@@ -31,6 +31,7 @@ POLICY_RULES = "rules"
 # The rules without the two behaviour-log rules of 1.4.0 (= recommender 1.3.0);
 # an ablation for the replay, not a policy for Moodle.
 POLICY_RULES_WITHOUT_CONTEXT = "rules_without_context"
+RULE_POLICIES = (POLICY_RULES, POLICY_RULES_WITHOUT_CONTEXT)
 POLICIES = (
     POLICY_RULES, POLICY_RULES_WITHOUT_CONTEXT,
     "course_order", "popularity", "random", "content_based", "item_cf",
@@ -194,11 +195,11 @@ def recommend_all(
         frame,
         known_modules=course.by_module,
         known_learners=inputs.learners,
-        top_n=None if full_queue and policy == POLICY_RULES else top_n,
+        top_n=None if full_queue and policy in RULE_POLICIES else top_n,
     )
 
 
-def summarize(frame, inputs, top_n=config.TOP_N):
+def summarize(frame, inputs, top_n=config.TOP_N, policy=POLICY_RULES):
     """Counts for the manifest: how much of the output is actually personalised.
 
     Counted on the top-N a learner sees first, so the numbers mean the same
@@ -245,9 +246,7 @@ def summarize(frame, inputs, top_n=config.TOP_N):
         },
         "by_population": by_population,
         # Learners with a check quiz at the retry cap (config.MAX_FAILED_CHECK_ATTEMPTS).
-        "learners_at_retry_cap": sum(
-            bool(stuck_quizzes(learner, inputs.course)) for learner in inputs.learners.values()
-        ),
+        "learners_at_retry_cap": _learners_at_retry_cap(inputs, policy),
         "queue": {
             "rows": int(len(queue)),
             "mean_length": round(float(queue.groupby("learner_id").size().mean()), 2)
@@ -264,6 +263,22 @@ def summarize(frame, inputs, top_n=config.TOP_N):
             },
         },
     }
+
+
+def _learners_at_retry_cap(inputs, policy):
+    """Learners with a stuck check quiz, judged as ``policy`` judges it.
+
+    Without the behaviour-log rules only the retry cap counts (no early stuck).
+    """
+    from .rules import CONTEXT_RULES
+
+    token = CONTEXT_RULES.set(policy != POLICY_RULES_WITHOUT_CONTEXT)
+    try:
+        return sum(
+            bool(stuck_quizzes(learner, inputs.course)) for learner in inputs.learners.values()
+        )
+    finally:
+        CONTEXT_RULES.reset(token)
 
 
 def generate(
@@ -284,7 +299,7 @@ def generate(
     output_dir = Path(output_dir)
     generated_at = generated_at or datetime.now(timezone.utc).isoformat()
     inputs = load_inputs(profile_dir, data_dir)
-    full_queue = full_queue and policy == POLICY_RULES
+    full_queue = full_queue and policy in RULE_POLICIES
     frame = recommend_all(inputs, policy, top_n, generated_at, seed, full_queue)
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -305,6 +320,9 @@ def generate(
             "challenge_min_answers": config.CHALLENGE_MIN_ANSWERS,
             "challenge_min_accuracy": config.CHALLENGE_MIN_ACCURACY,
             "max_challenge": config.MAX_CHALLENGE,
+            "absence_days": config.ABSENCE_DAYS,
+            "stuck_no_gain_fails": config.STUCK_NO_GAIN_FAILS,
+            "placement_skip_level": config.PLACEMENT_SKIP_LEVEL,
             "full_queue": full_queue,
             "low_observed_accuracy_threshold": inputs.low_accuracy,
             "note": "design choices, not calibrated on learner data",
@@ -324,7 +342,7 @@ def generate(
                 )
             ),
         },
-        "summary": summarize(frame, inputs, top_n),
+        "summary": summarize(frame, inputs, top_n, policy),
         "inputs": inputs.input_files,
         "semantics": {
             "basis": {

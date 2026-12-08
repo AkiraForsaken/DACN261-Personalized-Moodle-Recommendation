@@ -41,11 +41,17 @@ def _contingent_text(code, evidence, course, kc, quiz_name, answers):
     """Texts of a failure branch: true at the moment Moodle shows them (after the fail)."""
     again = "again" if evidence.get("failed_again") else ""
     did_not_pass = f"You did not pass {quiz_name}{' ' + again if again else ''}."
+    # One more failure reached the retry cap: no retry follows this branch.
+    then = (
+        f"; after that, move on and come back to {quiz_name} later"
+        if evidence.get("retry_cap_next")
+        else " before you retry"
+    )
     if code == schemas.REVISE_BEFORE_RETRY:
         basis = f" You have answered {answers} on {kc} correctly." if answers else ""
-        return f"{did_not_pass}{basis} This lesson covers {kc}, one of its topics: read it again before you retry."
+        return f"{did_not_pass}{basis} This lesson covers {kc}, one of its topics: read it again{then}."
     if code == schemas.PRACTICE_BEFORE_RETRY:
-        return f"{did_not_pass} Practise {kc} in this short quiz before you retry."
+        return f"{did_not_pass} Practise {kc} in this short quiz{then}."
     if code == schemas.RETRY_QUIZ:
         return f"Once you have reread the lessons and practised, try {quiz_name} again."
     if code == schemas.REVISIT_PREREQUISITE:
@@ -54,7 +60,20 @@ def _contingent_text(code, evidence, course, kc, quiz_name, answers):
 
 
 def reason_text(candidate, course):
-    """The learner-facing sentence for one candidate."""
+    """The learner-facing sentence for one candidate.
+
+    A forward item that ``rules.mark_stuck`` marked starts with why the list
+    moves on past the quiz the learner is stuck on.
+    """
+    text = _reason_text(candidate, course)
+    stuck = course.by_module.get(candidate.evidence.get("stuck_quiz_module_id"))
+    if stuck is None or candidate.evidence.get("contingent"):
+        return text
+    why = " (rereading did not raise your score)" if candidate.evidence.get("stuck_no_gain") else ""
+    return f"Move on for now{why}; you can come back to {_quoted(stuck.name)} later. {text}"
+
+
+def _reason_text(candidate, course):
     code, evidence = candidate.reason_code, candidate.evidence
     activity = course.by_module.get(candidate.module_id)
     kc = _quoted(course.kc_names.get(candidate.kc_id, candidate.kc_id or ""))
@@ -116,8 +135,12 @@ def reason_text(candidate, course):
             "Practise it in this short quiz before you retry."
         )
     if code == schemas.REVIEW_WEAK_KC:
+        if not answers:  # evidence without counts: no number to quote
+            return f"{kc} looks weak in your answers. Read this lesson again."
         return f"You answered {answers} on {kc} correctly. Read this lesson again."
     if code == schemas.PRACTICE_WEAK_KC:
+        if not answers:
+            return f"You have read the lesson on {kc} since your last answers. Practise it again in this quiz."
         return (
             f"You answered {answers} on {kc} correctly and have read its lesson since. "
             "Practise it again in this quiz."
@@ -170,9 +193,6 @@ def reason_text(candidate, course):
                 f" In the placement you answered {evidence.get('placement_correct')} of "
                 f"{evidence['placement_answers']} questions on {kc} correctly."
             )
-        stuck = course.by_module.get(evidence.get("stuck_quiz_module_id"))
-        if stuck is not None:
-            return f"Move on for now; you can come back to {_quoted(stuck.name)} later. {nxt}"
         return nxt
     if code == schemas.BASELINE_COURSE_ORDER:
         return "Next open activity in course order."

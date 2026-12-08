@@ -27,8 +27,22 @@ def _event_timestamps(events):
 
 
 def _session_ids(events):
-    if "session_id" in events.columns:
-        return events["session_id"].astype("string")
+    """Moodle's session ids where the export has them; else a new session
+    after 30 minutes without an event. Events without an id are split by time
+    too (an all-empty column must not make one session of everything)."""
+    given = (
+        events["session_id"].astype("string")
+        if "session_id" in events.columns
+        else pd.Series(pd.NA, index=events.index, dtype="string")
+    )
+    missing = given.isna()
+    if not missing.any():
+        return given
+    derived = _sessions_by_gap(events[missing])
+    return given.where(~missing, derived.reindex(events.index))
+
+
+def _sessions_by_gap(events):
     ordered = events.sort_values(["learner_id", "timestamp"])
     timestamps = pd.to_datetime(ordered["timestamp"], errors="coerce", utc=True)
     gaps = timestamps.groupby(ordered["learner_id"]).diff().dt.total_seconds()
@@ -43,8 +57,10 @@ def _session_ids(events):
 def build_behavior(events, activities, generated_at):
     if events.empty:
         return pd.DataFrame(columns=BEHAVIOR_COLUMNS)
-    required = {"learner_id", "timestamp", "event_category"}
+    required = {"learner_id", "event_category"}
     missing = required.difference(events.columns)
+    if "timestamp" not in events.columns and "timestamp_unix" not in events.columns:
+        missing.add("timestamp")
     if missing:
         raise ValueError(
             f"Learning events are missing behavior fields: {sorted(missing)}"
@@ -56,7 +72,14 @@ def build_behavior(events, activities, generated_at):
     if frame.empty:
         return pd.DataFrame(columns=BEHAVIOR_COLUMNS)
     frame["_session_id"] = _session_ids(frame)
-    if "course_module_id" in frame and "course_module_id" in activities:
+    # The topic comes from the catalogue; a topic column already in the
+    # events would clash with it in the merge.
+    frame = frame.drop(columns=["topic"], errors="ignore")
+    if (
+        "course_module_id" in frame
+        and activities is not None
+        and {"course_module_id", "topic"} <= set(activities.columns)
+    ):
         lookup = activities[["course_module_id", "topic"]].drop_duplicates(
             "course_module_id"
         )

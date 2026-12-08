@@ -48,8 +48,9 @@ appears in any collector export before the cutoff, or has a knowledge state.
 - `p_mastery`: BKT's probability that the KC is known (BKT only).
 - `state_status`: `estimated`, or `cold_start` when the learner has no answer on
   the KC. A cold-start value is a prior, not evidence and not zero knowledge.
-- `estimator_phase`, `model_name`: 1 / BKT with fixed priors, or 3 / the deep
-  model that passed the promotion gate.
+- `estimator_phase`, `model_name`: 1 / BKT with default priors (cold start),
+  2 / BKT with parameters fitted on the course's learners (trained), or 3 / the
+  deep model that passed the promotion gate (promoted).
 
 ## Cutoff
 

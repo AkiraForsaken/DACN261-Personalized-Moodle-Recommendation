@@ -66,7 +66,11 @@ def main(argv=None):
     )
 
     args = parser.parse_args(argv)
-    workspace = workspace_from_args(args)
+    explicit = args.command == "generate" and None not in (
+        args.profile_dir, args.data_dir, args.output_dir
+    )
+    # Every path given: no course workspace is needed (nor MOODLE_COURSE_ID).
+    workspace = None if explicit else workspace_from_args(args)
     args.data_dir = args.data_dir or workspace.data
     if args.command == "generate":
         args.profile_dir = args.profile_dir or workspace.learner_model
