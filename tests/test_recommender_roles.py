@@ -16,7 +16,9 @@ from recommender.course import build_course_graph
 from recommender.generate import recommend, recommend_all, summarize
 from recommender.inputs import ActivityState, KCState, LearnerState, RecommenderInputs
 from recommender.reasons import reason_text
+from recommender.ranking import place_challenges, select
 from recommender.rules import (
+    Candidate,
     challenge_candidates,
     contingency_candidates,
     failed_streak,
@@ -180,11 +182,20 @@ def test_below_the_cap_a_failed_check_is_revised_and_retried():
         (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY),
         (CHECK_C, schemas.RETRY_QUIZ),
     ]
-    # Failing once more reaches the cap, so its precomputed branch has no retry.
-    branch = [(c.module_id, c.reason_code) for c in contingency_candidates(learner, _course(), 0.6)
+    # Failing once more reaches the cap, so its precomputed branch has no retry
+    # and, like the list the refresh after that failure gives, sends the
+    # learner to the earlier unit first.
+    branch = [c for c in contingency_candidates(learner, _course(), 0.6)
               if c.trigger_module_id == CHECK_C]
-    assert (CHECK_C, schemas.RETRY_QUIZ) not in branch and branch[0] == (LESSON_C, schemas.REVISE_BEFORE_RETRY)
-    assert branch[1] == (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY)
+    assert [(c.module_id, c.reason_code) for c in branch] == [
+        (LESSON_A, schemas.REVISIT_PREREQUISITE),
+        (LESSON_C, schemas.REVISE_BEFORE_RETRY),
+        (PRACTICE_C, schemas.PRACTICE_BEFORE_RETRY),
+    ]
+    after = _learner(activities={CHECK_C: _failed(100, 200, 300)}, kcs=WEAK_C)
+    refreshed = sorted(remediation_candidates(after, _course(), 0.6), key=lambda c: c.priority)
+    assert [c.module_id for c in refreshed][:2] == [LESSON_A, LESSON_C]
+    assert all("before you retry" not in reason_text(c, _course()) for c in branch)
 
 
 def test_at_the_cap_the_learner_is_sent_back_once_then_moves_on():
@@ -254,7 +265,7 @@ STRONG_A = {"KC-A": KCState(6, 5 / 6, 0.8, 120, "no_current_concern")}
 
 def test_a_strong_checked_kc_gets_its_challenge_quiz_second_in_the_forward_items():
     learner = _learner(activities={CHECK_A: _passed(120)}, kcs=STRONG_A)
-    forward = forward_candidates(learner, _course(), config.MAX_PREPARE)
+    forward = place_challenges([], forward_candidates(learner, _course(), config.MAX_PREPARE))
     assert forward[1].module_id == CHALLENGE_A
     assert forward[1].reason_code == schemas.CHALLENGE_STRONG_KC
     assert forward[1].evidence["check_quiz_module_id"] == CHECK_A
@@ -406,10 +417,28 @@ def test_the_challenge_never_takes_the_reserved_next_in_course_slot_from_a_prepa
         },
         kcs={**STRONG_A, "KC-B": KCState(0, None, 0.3, None, "prediction_based_concern")},
     )
-    forward = forward_candidates(learner, _course(), config.MAX_PREPARE)
+    forward = place_challenges([], forward_candidates(learner, _course(), config.MAX_PREPARE))
     assert forward[0].reason_code == schemas.PREPARE_PREDICTED_DIFFICULTY
     assert forward[1].reason_code == schemas.CONTINUE_COURSE
     assert forward[2].module_id == CHALLENGE_A
+
+
+def test_the_challenge_follows_the_next_course_item_the_list_really_shows():
+    """The first onward item is also a remediation item, so select() takes it
+    out of the forward items: the challenge goes after the one that remains."""
+    lesson_a = Candidate(module_id=LESSON_A, reason_code=schemas.CONTINUE_COURSE)
+    lesson_b = Candidate(module_id=LESSON_B, reason_code=schemas.CONTINUE_COURSE)
+    challenge = Candidate(module_id=CHALLENGE_A, reason_code=schemas.CHALLENGE_STRONG_KC)
+    review = Candidate(module_id=LESSON_A, reason_code=schemas.REVIEW_WEAK_KC, priority=(0,))
+
+    forward = place_challenges([review], [lesson_a, lesson_b, challenge])
+    assert [c.module_id for c in forward] == [LESSON_A, LESSON_B, CHALLENGE_A]
+    chosen = select([review], forward, top_n=2, max_remediation=3)
+    # The reserved onward slot stays with the next course item, not the challenge.
+    assert [(c.module_id, c.reason_code) for c in chosen] == [
+        (LESSON_A, schemas.REVIEW_WEAK_KC),
+        (LESSON_B, schemas.CONTINUE_COURSE),
+    ]
 
 
 def test_a_branch_that_reaches_the_cap_does_not_promise_a_retry():

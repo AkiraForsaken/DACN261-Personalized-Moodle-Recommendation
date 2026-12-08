@@ -16,9 +16,20 @@ Runs in the PyTorch environment (.venv-kt) when a deep model is promoted;
 ``python -m moodle_sync stages`` is the command the refresh worker calls there.
 """
 
+import json
 from pathlib import Path
 
-from .bundle import KIND_SNAPSHOT, build_bundle
+from .bundle import KIND_LEARNER_UPDATE, KIND_SNAPSHOT, build_bundle
+
+
+def cohort_clock(workspace):
+    """The ``reference_times`` of the course's last full run ({} without one)."""
+    from recommender import config as recommender_config
+
+    path = Path(workspace.recommendations) / recommender_config.MANIFEST_FILE
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8")).get("reference_times") or {}
 
 
 def run_model_stages(layout, workspace, kind=KIND_SNAPSHOT, generated_at=None):
@@ -48,7 +59,10 @@ def run_model_stages(layout, workspace, kind=KIND_SNAPSHOT, generated_at=None):
         generated_at=generated_at,
     )
     generate(
-        layout.learner_model, data, layout.recommendations, generated_at=generated_at
+        layout.learner_model, data, layout.recommendations, generated_at=generated_at,
+        # A refresh holds a few learners: each population keeps the "now" of
+        # the full run, so absence is measured as the full run measures it.
+        cohort_clock=cohort_clock(workspace) if kind == KIND_LEARNER_UPDATE else None,
     )
     return build_bundle(
         layout.learner_model, layout.recommendations, data, layout.bundle, kind

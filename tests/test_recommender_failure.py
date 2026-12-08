@@ -111,6 +111,23 @@ def test_the_branch_of_a_failed_quiz_adds_earlier_unit_lessons():
     assert all(c.evidence.get("failed_again") for c in rows if c.trigger_module_id == QUIZ_2)
 
 
+def test_each_kc_of_a_branch_keeps_its_lesson_next_to_its_practice():
+    course = _graph()
+    # A quiz on three KCs, each with a practice quiz (module ids outside the course).
+    course.kcs_of_quiz[QUIZ_1] = ["KC-A", "KC-B", "KC-C"]
+    course.practice_of_kc = {"KC-A": 901, "KC-B": 902, "KC-C": 903}
+
+    assert _branch(contingency_candidates(_learner(), course, 0.6), QUIZ_1) == [
+        (LESSON_A, schemas.REVISE_BEFORE_RETRY),
+        (901, schemas.PRACTICE_BEFORE_RETRY),
+        (LESSON_B, schemas.REVISE_BEFORE_RETRY),
+        (902, schemas.PRACTICE_BEFORE_RETRY),
+        (LESSON_C, schemas.REVISE_BEFORE_RETRY),
+        (903, schemas.PRACTICE_BEFORE_RETRY),
+        (QUIZ_1, schemas.RETRY_QUIZ),
+    ]
+
+
 def test_queue_rows_come_first_and_branches_after_with_their_trigger():
     learner = _learner()
     frame = recommend_all(_inputs(learner), full_queue=True)

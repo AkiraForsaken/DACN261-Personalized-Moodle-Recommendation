@@ -15,9 +15,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from course_workspace import REAL_POPULATION
+
 from . import baselines, config, schemas
 from .inputs import load_inputs
-from .ranking import group_of, order_queue, select
+from .ranking import group_of, order_queue, place_challenges, select
 from .reasons import reason_text
 from .rules import (
     contingency_candidates,
@@ -37,8 +39,6 @@ POLICIES = (
     "course_order", "popularity", "random", "content_based", "item_cf",
 )
 PERSONALISED_BASES = (schemas.BASIS_EVIDENCE, schemas.BASIS_PREDICTION)
-# The population of real Moodle accounts (learner_roster.csv is_simulated = 0).
-REAL_POPULATION = "moodle_collector"
 
 
 def reference_time(inputs, population=None):
@@ -50,7 +50,10 @@ def reference_time(inputs, population=None):
     against today, not against their own last activity. For simulated
     learners, the latest activity of the simulated learners in the export: a
     backdated cohort has its own "now", so a real learner working today does
-    not make every simulated learner look away. Cached on the inputs per
+    not make every simulated learner look away. Without a cutoff, the
+    ``cohort_clock`` of the last full run is a floor: a per-learner refresh of
+    one simulated learner is measured against its cohort's latest activity,
+    as in the full run, not against its own. Cached on the inputs per
     population.
     """
     cache = getattr(inputs, "_reference_times", None)
@@ -80,6 +83,9 @@ def reference_time(inputs, population=None):
             if l.last_active is not None and (population is None or l.population == population)
         ]
         value = max(times) if times else None
+    floor = None if inputs.as_of else inputs.cohort_clock.get(population)
+    if floor is not None and (value is None or floor > value):
+        value = floor
     cache[population] = value
     return value
 
@@ -104,15 +110,14 @@ def recommend(
             CONTEXT_RULES.reset(token)
     if policy == POLICY_RULES:
         rank = order_queue if full_queue else select
-        chosen = rank(
-            remediation_candidates(
-                learner, inputs.course, inputs.low_accuracy,
-                now=reference_time(inputs, learner.population),
-            ),
-            forward_candidates(learner, inputs.course, config.MAX_PREPARE),
-            top_n,
-            config.MAX_REMEDIATION,
+        remediation = remediation_candidates(
+            learner, inputs.course, inputs.low_accuracy,
+            now=reference_time(inputs, learner.population),
         )
+        forward = place_challenges(
+            remediation, forward_candidates(learner, inputs.course, config.MAX_PREPARE)
+        )
+        chosen = rank(remediation, forward, top_n, config.MAX_REMEDIATION)
         chosen = mark_stuck(chosen, learner, inputs.course)
         if full_queue:
             chosen = chosen + contingency_candidates(
@@ -290,15 +295,23 @@ def generate(
     generated_at=None,
     seed=0,
     full_queue=True,
+    cohort_clock=None,
 ):
     """Write ``recommendations.csv`` and its manifest; return the frame.
 
     By default the rules write each learner's full queue, which Moodle
     consumes live; rank 1..top_n is the list before anything is done.
+    ``cohort_clock`` is the ``reference_times`` of the course's last full run
+    (a per-learner refresh passes it; see ``reference_time``).
     """
     output_dir = Path(output_dir)
     generated_at = generated_at or datetime.now(timezone.utc).isoformat()
     inputs = load_inputs(profile_dir, data_dir)
+    inputs.cohort_clock = {
+        population: float(value)
+        for population, value in (cohort_clock or {}).items()
+        if value is not None
+    }
     full_queue = full_queue and policy in RULE_POLICIES
     frame = recommend_all(inputs, policy, top_n, generated_at, seed, full_queue)
 
@@ -343,6 +356,11 @@ def generate(
             ),
         },
         "summary": summarize(frame, inputs, top_n, policy),
+        # The "now" each population was measured against (absence rule).
+        "reference_times": {
+            population: reference_time(inputs, population)
+            for population in sorted({l.population for l in inputs.learners.values()})
+        },
         "inputs": inputs.input_files,
         "semantics": {
             "basis": {

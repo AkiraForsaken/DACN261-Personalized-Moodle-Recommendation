@@ -100,3 +100,20 @@ def test_bundle_refuses_an_unknown_kind(workspace):
         build_bundle(workspace.learner_model, workspace.recommendations, workspace.data,
                      workspace.bundle, kind="partial")
     json.loads((workspace.bundle / "manifest.json").read_text())  # earlier bundle intact
+
+
+def test_a_refreshed_simulated_learner_who_was_away_gets_the_full_runs_list(workspace, monkeypatch):
+    """Learner 10 (simulated) stopped two weeks before another simulated
+    learner: the full run measures the absence against that cohort's latest
+    activity, and a refresh of learner 10 alone must do the same."""
+    from tests import course_fixture
+
+    monkeypatch.setitem(course_fixture.HISTORIES, 12, (1, [("view", 101, 1520 + 14 * 24 * 60)]))
+    _full_run(workspace)
+    full = _bundle(workspace, "recommendations.csv")
+    full = full[full["userid"].eq(10)].reset_index(drop=True)
+    assert "refresh_after_absence" in set(full["reason_code"])
+    run, _ = _refresh(workspace, [10])
+    pd.testing.assert_frame_equal(
+        full, _bundle(run, "recommendations.csv").reset_index(drop=True), check_dtype=False
+    )

@@ -731,17 +731,8 @@ def forward_candidates(learner, course, max_prepare):
                 evidence=evidence,
             )
         )
-    challenges = challenge_candidates(learner, course)
-    if challenges:
-        # Second among the onward items (prepare lessons have their own slot):
-        # ranking keeps one onward slot, which stays with the next course item.
-        first_onward = next(
-            (i for i, c in enumerate(candidates)
-             if c.reason_code != schemas.PREPARE_PREDICTED_DIFFICULTY),
-            None,
-        )
-        position = len(candidates) if first_onward is None else first_onward + 1
-        candidates[position:position] = challenges
+    # Challenges go last; ranking.place_challenges puts them in the list.
+    candidates.extend(challenge_candidates(learner, course))
     return candidates
 
 
@@ -817,7 +808,6 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
         if at_cap_next:
             # The branch's texts then say to move on after it, not to retry.
             base["retry_cap_next"] = True
-        lessons = []
         if failed_now:
             # Failing it again: the weakest KC, the earlier units, the rest.
             weak = _weak_kcs_of_failed_quiz(learner, course, quiz_module, low_accuracy)
@@ -841,42 +831,43 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
                 ),
             )
             revise, prerequisites = ranked[:max_lessons], []
-        for kc_id in revise:
+
+        def evidence_of(kc_id):
             kc_state = learner.kcs.get(kc_id)
-            lessons.append(
+            return {**(_kc_evidence(kc_id, kc_state) if kc_state else {"kc_id": kc_id}), **base}
+
+        rows_of_kc = {kc_id: [] for kc_id in revise}
+        for kc_id in revise:
+            rows_of_kc[kc_id].append(
                 Candidate(
                     module_id=course.lesson_of_kc[kc_id],
                     reason_code=schemas.REVISE_BEFORE_RETRY,
                     kc_id=kc_id,
-                    evidence={
-                        **(_kc_evidence(kc_id, kc_state) if kc_state else {"kc_id": kc_id}),
-                        **base,
-                    },
+                    evidence=evidence_of(kc_id),
                     trigger_module_id=quiz_module,
                 )
             )
-        practices = [
-            Candidate(
-                module_id=practice,
-                reason_code=schemas.PRACTICE_BEFORE_RETRY,
-                kc_id=kc_id,
-                evidence={
-                    **(_kc_evidence(kc_id, learner.kcs[kc_id]) if kc_id in learner.kcs
-                       else {"kc_id": kc_id}),
-                    **base,
-                },
-                trigger_module_id=quiz_module,
+        for kc_id, practice in _practice_before_retry(
+            learner, course, quiz_module, [(kc, None) for kc in revise], since=None
+        ):
+            rows_of_kc[kc_id].append(
+                Candidate(
+                    module_id=practice,
+                    reason_code=schemas.PRACTICE_BEFORE_RETRY,
+                    kc_id=kc_id,
+                    evidence=evidence_of(kc_id),
+                    trigger_module_id=quiz_module,
+                )
             )
-            for kc_id, practice in _practice_before_retry(
-                learner, course, quiz_module, [(kc, None) for kc in revise], since=None
-            )
-        ]
-        # Lesson, then that KC's own practice, then earlier units, then the rest.
-        first_kc = lessons[0].kc_id if lessons else None
-        head = lessons[:1] + [p for p in practices if p.kc_id == first_kc]
-        rest = lessons[1:] + [p for p in practices if p.kc_id != first_kc]
-        branch = head + prerequisites + rest
-        if not at_cap_next:
+        # Each KC's lesson, then its own practice. The earlier units come after
+        # the weakest KC; at the cap they come first and no retry follows, as
+        # in the list the refresh after that failure gives (remediation_candidates).
+        per_kc = [rows for rows in rows_of_kc.values() if rows]
+        if at_cap_next:
+            branch = prerequisites + [row for rows in per_kc for row in rows]
+        else:
+            branch = list(per_kc[0]) if per_kc else []
+            branch += prerequisites + [row for rows in per_kc[1:] for row in rows]
             branch.append(
                 Candidate(
                     module_id=quiz_module,

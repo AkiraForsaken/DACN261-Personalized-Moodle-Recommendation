@@ -19,6 +19,33 @@ from dataclasses import replace
 from . import schemas
 
 
+def place_challenges(remediation, forward):
+    """``forward`` with the challenge items right after the next course item.
+
+    ``select`` keeps one onward slot; it belongs to the first onward item the
+    list will really show (not a prepare lesson, and not an activity that is
+    also a remediation item, which ``select`` takes out of ``forward``). The
+    challenges come right after it, so they never take that slot. Applied
+    once, before ``select`` or ``order_queue``; ``window`` keeps the queue's
+    order, as its PHP twin does.
+    """
+    challenges = [c for c in forward if c.reason_code == schemas.CHALLENGE_STRONG_KC]
+    if not challenges:
+        return list(forward)
+    rest = [c for c in forward if c.reason_code != schemas.CHALLENGE_STRONG_KC]
+    remediation_modules = {candidate.module_id for candidate in remediation}
+    anchor = next(
+        (
+            index for index, c in enumerate(rest)
+            if c.reason_code != schemas.PREPARE_PREDICTED_DIFFICULTY
+            and c.module_id not in remediation_modules
+        ),
+        None,
+    )
+    position = len(rest) if anchor is None else anchor + 1
+    return rest[:position] + challenges + rest[position:]
+
+
 def select(remediation, forward, top_n, max_remediation):
     """Return the chosen candidates in rank order."""
     chosen, seen = [], set()

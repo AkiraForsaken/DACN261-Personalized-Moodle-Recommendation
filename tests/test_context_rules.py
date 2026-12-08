@@ -143,6 +143,26 @@ def test_a_real_learner_alone_is_measured_against_the_build_time_not_their_own_l
     assert reference_time(cohort, "simulated") == simulated.last_active
 
 
+def test_a_refreshed_simulated_learner_keeps_the_full_runs_cohort_clock():
+    """A per-learner refresh of a persona who has been away: the full run
+    measured the simulated cohort against its latest activity; the refresh,
+    which holds this learner only, must do the same."""
+    learner, now = _away(config.ABSENCE_DAYS + 3)
+    simulated = replace(learner, population="simulated")
+    alone = _inputs(simulated)
+    assert reference_time(alone, "simulated") == simulated.last_active  # no clock: own "now"
+    refresh = replace(_inputs(simulated), cohort_clock={"simulated": now})
+    assert reference_time(refresh, "simulated") == now
+    assert _codes(recommend(simulated, refresh))[0][1] == schemas.REFRESH_AFTER_ABSENCE
+    # The clock is a floor: newer activity in the refresh still counts.
+    later = replace(_inputs(simulated), cohort_clock={"simulated": simulated.last_active - DAY})
+    assert reference_time(later, "simulated") == simulated.last_active
+    # A replay cutoff wins over any clock.
+    stamp = __import__("pandas").Timestamp(simulated.last_active, unit="s", tz="UTC").isoformat()
+    replay = replace(_inputs(simulated, as_of=stamp), cohort_clock={"simulated": now})
+    assert reference_time(replay, "simulated") == simulated.last_active
+
+
 def test_absence_skips_a_kc_whose_quiz_was_just_failed():
     learner, now = _away(config.ABSENCE_DAYS + 3)
     # KC-C (the latest) belongs to quiz 2, failed: remediation handles it, so

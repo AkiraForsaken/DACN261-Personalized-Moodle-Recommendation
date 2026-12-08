@@ -141,6 +141,10 @@ class RecommenderInputs:
     input_files: dict  # name -> {"path", "sha256"} for the manifest
     # When the learner-model build was made (ISO-8601), None if unknown.
     generated_at: str | None = None
+    # {population: Unix seconds} the course's last full run measured each
+    # population against. A per-learner refresh holds one learner, so it never
+    # measures a population before that (generate.reference_time).
+    cohort_clock: dict = field(default_factory=dict)
 
 
 def sha256_file(path):

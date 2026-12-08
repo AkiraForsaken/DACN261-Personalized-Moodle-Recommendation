@@ -53,8 +53,8 @@ from another export (after a course rebuild every course-module id changes).
 | `revisit_prerequisite` | a quiz was failed again although a weak KC's lesson was read between the last two attempts | up to 2 lessons of the same dimension in earlier units, weak or not assessed, nearest unit first | evidence |
 | `review_weak_kc` | evidence-based concern on a KC outside a failed quiz; lesson not read since the last answer | lesson | evidence |
 | `practice_weak_kc` | same, lesson read since | the KC's practice quiz (layout kc), else its check quiz | evidence |
-| `refresh_after_absence` (1.4.0) | the learner has been away at least `ABSENCE_DAYS` (7) days, measured at the list's reference time (the cutoff in the replay, else the latest activity of the learner's population in the export, so simulated learners are measured against the simulated cohort and a real learner active today changes nothing for them) | the practice quiz (else check quiz) of the KC answered most recently, first in the list | evidence (the learner's own activity record) |
-| `challenge_strong_kc` | a KC with at least 5 answers at observed accuracy 0.80 or more, its check passed, its challenge quiz never attempted (at most 1, the most recently checked KC) | the KC's challenge quiz (hard pool questions), second in the forward items | evidence |
+| `refresh_after_absence` (1.4.0) | the learner has been away at least `ABSENCE_DAYS` (7) days, measured at the list's reference time (the cutoff in the replay; else, for real learners, the time of the build, and for simulated learners the latest activity of the simulated learners in the export, so a real learner active today changes nothing for them; a per-learner refresh reuses the full run's `reference_times`, so it measures absence as the full run does) | the practice quiz (else check quiz) of the KC answered most recently, first in the list | evidence (the learner's own activity record) |
+| `challenge_strong_kc` | a KC with at least 5 answers at observed accuracy 0.80 or more, its check passed, its challenge quiz never attempted (at most 1, the most recently checked KC) | the KC's challenge quiz (hard pool questions), right after the next course item the list shows (`ranking.place_challenges`), so it never takes the one onward slot | evidence |
 | `prepare_predicted_difficulty` | prediction-based concern on a KC of the quiz the learner is about to take; lesson not read | lesson | prediction |
 | `take_placement` | the learner's course order reaches a unit whose placement quiz (`PLACEMENT-U<n>`) they have not attempted | that placement quiz, as the last forward item (Moodle keeps the rest of the unit closed until it is complete) | course order |
 | `skip_to_check` | a KC of the unit was answered at placement level `proficient` (both placement questions right, one of them hard) and its check quiz has no attempt yet | the KC's check quiz, in place of its lesson and practice quiz | evidence (the placement answers) |
@@ -117,7 +117,8 @@ review/practice, and the first `continue_course` item of the list carries
 `stuck_quiz_module_id` / `stuck_failed_attempts` (shown to the teacher) and
 says the learner may move on. Passing another check quiz afterwards releases
 it for one more retry. The precomputed branch of a failure that would reach
-the cap has no retry row. The manifest counts `learners_at_retry_cap`.
+the cap has no retry row and puts the earlier-unit lessons first, as the list
+after that failure does. The manifest counts `learners_at_retry_cap`.
 
 **Stuck early, without gain (1.4.0).** A check quiz also counts as stuck after
 `STUCK_NO_GAIN_FAILS` (2) failures in a row when a lesson of its KCs was reread
@@ -157,9 +158,10 @@ and is empty only when the course is complete; a per-learner refresh (see
 **Failure branches (`group = contingency`).** After the queue come
 precomputed branches, one per quiz not yet passed: "if this quiz is failed",
 its KC lessons weakest first (observed accuracy, else the model estimate),
-then the quiz again (`retry_quiz`). For a quiz that is already failed the
-branch is "if it is failed again": the weakest lesson, earlier-unit lessons,
-the other weak lessons, the retry. Each row names its quiz in `trigger_cmid`.
+each followed by that KC's practice quiz, then the quiz again (`retry_quiz`).
+For a quiz that is already failed the branch is "if it is failed again": the
+weakest KC's lesson and practice, earlier-unit lessons, the other weak KCs'
+lessons and practice, the retry. Each row names its quiz in `trigger_cmid`.
 Moodle activates a branch as soon as the quiz is failed (completion state
 "failed" with an attempt after the learner's refresh): `ranking.effective_queue`
 / `recommendation_window::effective_queue` put its rows first, as remediation,
