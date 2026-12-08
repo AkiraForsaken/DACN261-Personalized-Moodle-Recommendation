@@ -35,7 +35,7 @@ docs, no CORS: Moodle's PHP is the only client.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /health` | liveness, course list, active jobs; no learner data |
+| `GET /health` | liveness and active jobs for anyone; the course list only with the token; no learner data |
 | `POST /v1/courses/{c}/events` `{userid, type}` | a learner's list may be stale (`list_done`, `quiz_failed`, `quiz_submitted`, `new_learner`, `manual`): queue a refresh (202) |
 | `POST /v1/courses/{c}/learners/{u}/refresh?wait=1` | recompute one learner (~1 s); 200 with the job and `result.bundle.bundle_id` |
 | `POST /v1/courses/{c}/runs?wait=1` | rebuild the course (~1 min) |

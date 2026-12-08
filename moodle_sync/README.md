@@ -35,7 +35,7 @@ docker exec moodle-docker-webserver-1 php /var/www/html/admin/cli/upgrade.php --
 python moodle-sync.py push --course <id>         # first snapshot of a course
 ```
 
-Current versions: `local_microlearning` 0.6.0, `block_microlearning` 0.2.0
+Current versions: `local_microlearning` 0.6.1, `block_microlearning` 0.2.1
 (each plugin's `version.php`).
 
 `build-course` adds the block to a new course when the plugin is installed. On
@@ -85,8 +85,12 @@ python moodle-sync.py refresh --course <id> --learners 7,12   # refresh named le
    (`list_done`), submitted a quiz attempt below its pass mark (`quiz_failed`,
    setting), submitted any other quiz attempt (`quiz_submitted`: its answers
    change the knowledge estimates, so the profile follows at once), or was
-   enrolled without a profile (`new_learner`). One pending request per learner
-   and course.
+   given the student role without a profile (`new_learner`). One pending
+   request per learner and course; a quiz submitted while it is pending renews
+   it, so a refresh already collecting does not answer it and the task runs
+   again. A user who is not a student of the course (a teacher, someone
+   unenrolled meanwhile) gets no update: the task closes the request, the
+   worker stops refreshing it until the next full run.
 3. With an engine URL set, the observer also queues the ad hoc task
    `refresh_learner`, which asks the engine service to refresh the learner,
    downloads the bundle and imports it ([api/README.md](../api/README.md)).

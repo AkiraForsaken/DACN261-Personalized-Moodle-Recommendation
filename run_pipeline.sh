@@ -37,6 +37,18 @@ fi
 unset MOODLE_OUTPUT_DIR
 COURSE_ARGS=(--course "$COURSE")
 
+# One writer per workspace: the engine service and the refresh worker take the
+# same lock file. Held for the whole run; the commands below know it is ours.
+SITE="${MICROLEARNING_SITE:-local}"
+LOCK_DIR="${MICROLEARNING_HOME:-courses}/$SITE/$COURSE/worker"
+mkdir -p "$LOCK_DIR"
+exec 9>"$LOCK_DIR/lock"
+if ! flock -n 9; then
+  echo "Course $COURSE is busy (the engine service or a worker is writing it); try again later." >&2
+  exit 1
+fi
+export MICROLEARNING_HELD_LOCK="$LOCK_DIR/lock"
+
 echo "== 1/5 collector";        "$COLLECT_PY" moodle-collector.py "${COURSE_ARGS[@]}"
 echo "== 2/5 knowledge states"; "$MODEL_PY" knowledge-engine.py estimate "${COURSE_ARGS[@]}"
 echo "== 3/5 learner model";    "$MODEL_PY" learner-model.py "${COURSE_ARGS[@]}"

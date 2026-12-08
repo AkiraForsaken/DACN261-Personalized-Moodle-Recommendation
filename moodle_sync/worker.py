@@ -23,13 +23,18 @@ from the learner's queue.
 
 import fcntl
 import json
+import os
+import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from .refresh import full_run, refresh_learners
 
-FULL_RUN_ERRORS = ("errormappingchanged", "errornosnapshotforupdate", "mapping", "needs an active snapshot")
+# Moodle's refusals of a learner update that a full run answers (its error
+# codes, and the bundle builder's message), never any error mentioning a mapping.
+FULL_RUN_ERRORS = ("errormappingchanged", "errornosnapshotforupdate", "needs an active snapshot")
 MAX_BACKOFF_SECONDS = 15 * 60
 
 
@@ -39,6 +44,8 @@ class WorkerBusy(RuntimeError):
 
 def pending_requests(cursor, course_id, table_prefix="m_"):
     """``{userid: [reasons]}`` of the course's unprocessed refresh requests."""
+    if not re.fullmatch(r"[A-Za-z0-9_]*", table_prefix or ""):
+        raise ValueError(f"Not a Moodle table prefix: {table_prefix!r}")
     cursor.execute(
         f"SELECT userid, reason FROM {table_prefix}local_microlearning_refresh "
         "WHERE courseid = ? AND timeprocessed IS NULL ORDER BY timecreated, id",
@@ -50,11 +57,20 @@ def pending_requests(cursor, course_id, table_prefix="m_"):
     return pending
 
 
+# Set by run_pipeline.sh to the lock file it holds for the whole run, so the
+# commands it starts do not wait for their own parent.
+HELD_LOCK_ENV = "MICROLEARNING_HELD_LOCK"
+
+
 @contextmanager
 def course_lock(workspace):
     """Hold the course's worker lock, or raise WorkerBusy."""
     workspace.worker.mkdir(parents=True, exist_ok=True)
-    handle = (workspace.worker / "lock").open("w")
+    path = workspace.worker / "lock"
+    if os.getenv(HELD_LOCK_ENV) and Path(os.environ[HELD_LOCK_ENV]).resolve() == path.resolve():
+        yield
+        return
+    handle = path.open("w")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -96,14 +112,27 @@ class Worker:
         self.log = log
         self.failures = 0
         self.next_full = next_full_run(self.clock(), full_at)
+        # Requests of users who turned out not to be students: the worker cannot
+        # close them (it never writes to Moodle), so it stops refreshing them
+        # until the next full run.
+        self.not_learners = set()
 
     # ------------------------------------------------------------------ state
     def _save_state(self, **entry):
+        """Merge ``entry`` into worker/state.json (written atomically; a
+        damaged file is started afresh, never a reason for the loop to stop)."""
         path = self.workspace.worker / "state.json"
-        state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        try:
+            state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+            if not isinstance(state, dict):
+                state = {}
+        except (OSError, ValueError):
+            state = {}
         state.update(entry, updated_at=datetime.now(timezone.utc).isoformat())
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(state, indent=2, default=str) + "\n", encoding="utf-8")
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(state, indent=2, default=str) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
 
     def _pending(self):
         connection = self.connect()
@@ -122,12 +151,16 @@ class Worker:
         now = self.clock()
         try:
             if self.next_full is not None and now >= self.next_full:
-                result = self.full(self.workspace, self.transport, self.python, log=self.log)
+                # Due once: a failed nightly run waits for the next night
+                # rather than blocking every learner refresh until it works.
                 self.next_full = next_full_run(now, self.full_at)
+                result = self.full(self.workspace, self.transport, self.python, log=self.log)
+                self.not_learners.clear()
                 self._save_state(last_full_run=result)
                 self.failures = 0
                 return "full"
-            pending = self._pending()
+            pending = {user: reasons for user, reasons in self._pending().items()
+                       if user not in self.not_learners}
             if not pending:
                 return "idle"
             self.log(f"refresh requested for {sorted(pending)}: "
@@ -143,14 +176,18 @@ class Worker:
                 self._save_state(last_full_run=result)
                 self.failures = 0
                 return "full"
+            self.not_learners.update(int(user) for user in (result or {}).get("not_learners") or [])
             self._save_state(last_refresh=result)
             self.failures = 0
             return "refresh"
         except Exception as error:  # noqa: BLE001 - the loop must survive a bad tick
             self.failures += 1
             self.log(f"refresh failed ({self.failures} in a row): {error}")
-            self._save_state(last_error={"at": now.isoformat(), "error": str(error)[-2000:],
-                                         "consecutive_failures": self.failures})
+            try:
+                self._save_state(last_error={"at": now.isoformat(), "error": str(error)[-2000:],
+                                             "consecutive_failures": self.failures})
+            except OSError as save_error:
+                self.log(f"could not record the error: {save_error}")
             return "error"
 
     def pause_seconds(self):
@@ -160,14 +197,24 @@ class Worker:
         return min(self.poll_seconds * 2 ** self.failures, MAX_BACKOFF_SECONDS)
 
     def run(self, once=False, ticks=None):
-        """Loop until interrupted (``once``: a single tick; ``ticks``: for tests)."""
-        with course_lock(self.workspace):
-            self.log(f"worker for course {self.workspace.course_id}: polling every "
-                     f"{self.poll_seconds} s, full run daily at {self.full_at or 'never'}")
-            done = 0
-            while True:
-                outcome = self.tick()
-                done += 1
-                if once or (ticks is not None and done >= ticks):
-                    return outcome
-                self.sleep(self.pause_seconds())
+        """Loop until interrupted (``once``: a single tick; ``ticks``: for tests).
+
+        The course lock is held during a tick only, not while sleeping, so the
+        engine service can run the course's jobs between polls.
+        """
+        self.log(f"worker for course {self.workspace.course_id}: polling every "
+                 f"{self.poll_seconds} s, full run daily at {self.full_at or 'never'}")
+        done = 0
+        while True:
+            try:
+                with course_lock(self.workspace):
+                    outcome = self.tick()
+            except WorkerBusy as busy:
+                if once:
+                    raise
+                self.log(f"skipping this tick: {busy}")
+                outcome = "busy"
+            done += 1
+            if once or (ticks is not None and done >= ticks):
+                return outcome
+            self.sleep(self.pause_seconds())

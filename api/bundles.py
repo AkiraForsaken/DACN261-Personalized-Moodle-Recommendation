@@ -49,13 +49,27 @@ def find(workspace, wanted):
     return None
 
 
+class BundleChanged(RuntimeError):
+    """The bundle's files no longer match its manifest (a newer run is writing it)."""
+
+
 def zipped(bundle_dir):
-    """The bundle as a zip (flat: manifest.json and the CSVs at the top level)."""
+    """The bundle as a zip: manifest.json and exactly the files it lists.
+
+    Each file is read once and checked against the manifest's SHA-256, so a
+    bundle rewritten during the download is refused (410), never shipped mixed.
+    """
+    bundle_dir = Path(bundle_dir)
+    manifest_bytes = (bundle_dir / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(Path(bundle_dir).iterdir()):
-            if path.is_file():
-                archive.write(path, path.name)
+        archive.writestr("manifest.json", manifest_bytes)
+        for name, entry in sorted(manifest["files"].items()):
+            content = (bundle_dir / name).read_bytes()
+            if hashlib.sha256(content).hexdigest() != entry["sha256"]:
+                raise BundleChanged(f"{name} changed since its manifest was written")
+            archive.writestr(name, content)
     return buffer.getvalue()
 
 
