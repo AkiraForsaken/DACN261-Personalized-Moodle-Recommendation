@@ -114,7 +114,10 @@ def load_question_kc_mapping(path=None):
 
 
 def collect_learner_roster(cursor, course_id, user_filter, subset=False):
-    """Return active enrolled users, including learners without activity yet.
+    """Write the active enrolled users, including learners without activity yet.
+
+    Returns their Moodle user ids as a set of ints, the filter for every other
+    learner table.
 
     The population is recorded per learner: ``is_simulated`` is 1 for an
     account with a ``SIM-`` ID number and 0 otherwise. Downstream stages label
@@ -127,9 +130,16 @@ def collect_learner_roster(cursor, course_id, user_filter, subset=False):
     export as containing simulated learners and says whether the cohort is
     ``simulated`` or ``mixed``.
     """
+    # One row per learner, however many enrolment methods (manual and cohort
+    # sync, say): the earliest start, and no end if any active enrolment is
+    # open-ended, else the latest end. Keeping just one of the enrolments could
+    # pick an expired one and drop a learner who is still enrolled.
     cursor.execute(
         f"""
-        SELECT DISTINCT ue.userid, ue.timestart, ue.timeend, u.idnumber
+        SELECT ue.userid,
+               MIN(ue.timestart),
+               CASE WHEN MIN(ue.timeend) = 0 THEN 0 ELSE MAX(ue.timeend) END,
+               u.idnumber
         FROM {t('user_enrolments')} ue
         JOIN {t('enrol')} e ON e.id = ue.enrolid
         JOIN {t('user')} u ON u.id = ue.userid
@@ -138,18 +148,15 @@ def collect_learner_roster(cursor, course_id, user_filter, subset=False):
           AND ue.status = 0
           AND u.deleted = 0
           AND u.suspended = 0
-        ORDER BY ue.userid, ue.timestart
+        GROUP BY ue.userid, u.idnumber
+        ORDER BY ue.userid
         """,
         (course_id,),
     )
-    rows, simulated, seen = [], 0, set()
+    rows, simulated = [], 0
     for user_id, start_time, end_time, idnumber in cursor.fetchall():
         if user_filter is not None and user_id not in user_filter:
             continue
-        if user_id in seen:
-            # Enrolled by two methods (manual and cohort sync, say): one learner.
-            continue
-        seen.add(user_id)
         is_simulated = str(idnumber or "").startswith(SIMULATED_IDNUMBER_PREFIX)
         simulated += is_simulated
         rows.append(
@@ -161,10 +168,9 @@ def collect_learner_roster(cursor, course_id, user_filter, subset=False):
                 "is_simulated": int(is_simulated),
             }
         )
-    learner_ids = [row["learner_id"] for row in rows]
     write_csv("learner_roster.csv", rows, ROSTER_COLUMNS)
     _label_simulated_export(simulated, len(rows), subset=subset)
-    return learner_ids
+    return {int(row["learner_id"]) for row in rows}
 
 
 def _label_simulated_export(simulated_learners, total_learners, subset=False):

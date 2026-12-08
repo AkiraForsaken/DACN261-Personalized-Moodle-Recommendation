@@ -1,4 +1,6 @@
 import csv
+import sqlite3
+from contextvars import ContextVar
 
 from collector import collect_question_answers as question_events
 from collector import db as collector_db
@@ -55,7 +57,7 @@ def test_collect_question_answer_events_maps_ids_and_preserves_partial_credit(
         ]
     )
     written = {}
-    monkeypatch.setitem(collector_db._OUTPUT, "dir", tmp_path)
+    monkeypatch.setattr(collector_db, "_OUTPUT_DIR", ContextVar("test_dir", default=tmp_path))
     monkeypatch.setattr(
         question_events,
         "write_csv",
@@ -84,7 +86,7 @@ def test_missing_crosswalk_is_reported_without_breaking_other_exports(
     tmp_path, monkeypatch, capsys
 ):
     written = {}
-    monkeypatch.setitem(collector_db._OUTPUT, "dir", tmp_path)
+    monkeypatch.setattr(collector_db, "_OUTPUT_DIR", ContextVar("test_dir", default=tmp_path))
     monkeypatch.setattr(
         question_events,
         "write_csv",
@@ -103,7 +105,7 @@ def test_missing_crosswalk_is_reported_without_breaking_other_exports(
 
 def test_roster_includes_active_enrolments_and_applies_role_filter(tmp_path, monkeypatch):
     cursor = FakeCursor([(7, 100, 0, ""), (8, 100, 0, None), (9, 100, 0, "S-9")])
-    monkeypatch.setitem(collector_db._OUTPUT, "dir", tmp_path)
+    monkeypatch.setattr(collector_db, "_OUTPUT_DIR", ContextVar("test_dir", default=tmp_path))
     monkeypatch.setattr(question_events, "write_csv", lambda *_: None)
     stale = tmp_path / "simulation_manifest.json"
     stale.write_text("{}", encoding="utf-8")
@@ -112,7 +114,7 @@ def test_roster_includes_active_enrolments_and_applies_role_filter(tmp_path, mon
 
     learner_ids = question_events.collect_learner_roster(cursor, 5, {7, 9})
 
-    assert learner_ids == ["7", "9"]
+    assert learner_ids == {7, 9}
     assert cursor.params == (5,)
     assert "user_enrolments" in cursor.query
     # Only real learners: a manifest left by an earlier simulated export is removed.
@@ -124,7 +126,7 @@ def test_mixed_cohort_labels_each_learner_not_the_whole_export(tmp_path, monkeyp
     """A real account enrolled next to SIM- accounts must stay a real learner."""
     cursor = FakeCursor([(7, 100, 0, ""), (8, 100, 0, "SIM-0001"), (9, 100, 0, "SIM-0002")])
     written = {}
-    monkeypatch.setitem(collector_db._OUTPUT, "dir", tmp_path)
+    monkeypatch.setattr(collector_db, "_OUTPUT_DIR", ContextVar("test_dir", default=tmp_path))
     monkeypatch.setattr(
         question_events,
         "write_csv",
@@ -152,7 +154,7 @@ def test_mixed_cohort_labels_each_learner_not_the_whole_export(tmp_path, monkeyp
 
 def test_cohort_of_only_simulated_accounts_is_labelled_simulated(tmp_path, monkeypatch):
     cursor = FakeCursor([(8, 100, 0, "SIM-0001"), (9, 100, 0, "SIM-0002")])
-    monkeypatch.setitem(collector_db._OUTPUT, "dir", tmp_path)
+    monkeypatch.setattr(collector_db, "_OUTPUT_DIR", ContextVar("test_dir", default=tmp_path))
     monkeypatch.setattr(question_events, "write_csv", lambda *_: None)
 
     question_events.collect_learner_roster(cursor, 5, None)
@@ -178,27 +180,53 @@ def test_no_matching_role_exports_no_learners_instead_of_every_participant(monke
     assert keep == set() and set(role_map) == {3, 4}
 
 
+def _enrolment_db(enrolments):
+    """An in-memory database with Moodle's enrolment tables."""
+    from collector.config import t
+
+    db = sqlite3.connect(":memory:")
+    db.executescript(
+        f"""
+        CREATE TABLE {t('user')} (id INTEGER, idnumber TEXT, deleted INTEGER, suspended INTEGER);
+        CREATE TABLE {t('enrol')} (id INTEGER, courseid INTEGER, status INTEGER);
+        CREATE TABLE {t('user_enrolments')} (
+            userid INTEGER, enrolid INTEGER, status INTEGER, timestart INTEGER, timeend INTEGER);
+        INSERT INTO {t('user')} VALUES (7, '', 0, 0), (8, 'SIM-0001', 0, 0);
+        INSERT INTO {t('enrol')} VALUES (1, 5, 0), (2, 5, 0);
+        """
+    )
+    db.executemany(f"INSERT INTO {t('user_enrolments')} VALUES (?, ?, 0, ?, ?)", enrolments)
+    return db.cursor()
+
+
 def test_a_learner_enrolled_by_two_methods_is_one_roster_row(tmp_path, monkeypatch):
-    cursor = FakeCursor([(7, 100, 0, ""), (7, 200, 0, ""), (8, 100, 0, "")])
-    monkeypatch.setitem(collector_db._OUTPUT, "dir", tmp_path)
-    monkeypatch.setattr(question_events, "write_csv", lambda *_: None)
-    assert question_events.collect_learner_roster(cursor, 5, None) == ["7", "8"]
-    assert "u.suspended = 0" in cursor.query
+    # Learner 7: an expired enrolment that started first, and an open-ended one.
+    cursor = _enrolment_db([(7, 1, 100, 200), (7, 2, 150, 0), (8, 1, 100, 500), (8, 2, 300, 900)])
+    written = {}
+    monkeypatch.setattr(collector_db, "_OUTPUT_DIR", ContextVar("test_dir", default=tmp_path))
+    monkeypatch.setattr(
+        question_events, "write_csv", lambda name, rows, columns: written.update({name: rows})
+    )
+    assert question_events.collect_learner_roster(cursor, 5, None) == {7, 8}
+    rows = {row["learner_id"]: row for row in written["learner_roster.csv"]}
+    assert (rows["7"]["enrol_start_unix"], rows["7"]["enrol_end_unix"]) == (100, 0)
+    assert (rows["8"]["enrol_start_unix"], rows["8"]["enrol_end_unix"]) == (100, 900)
 
 
 def test_each_thread_has_its_own_collection_directory(tmp_path):
     import threading
 
-    collector_db.set_output_dir(tmp_path / "main")
     seen = {}
 
     def other():
-        seen["before"] = collector_db._OUTPUT["dir"]
-        collector_db.set_output_dir(tmp_path / "other")
-        seen["after"] = collector_db.output_dir()
+        with collector_db.writing_to(tmp_path / "other"):
+            seen["inside"] = collector_db.output_dir()
 
-    thread = threading.Thread(target=other)
-    thread.start()
-    thread.join()
-    assert seen == {"before": None, "after": tmp_path / "other"}
-    assert collector_db.output_dir() == tmp_path / "main"
+    with collector_db.writing_to(tmp_path / "main"):
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join()
+        assert collector_db.output_dir() == tmp_path / "main"
+    assert seen == {"inside": tmp_path / "other"}
+    # Nothing leaks once the run is over.
+    assert collector_db._OUTPUT_DIR.get() is None

@@ -52,7 +52,7 @@ def collect_quiz_attempts(cursor, course_id, catalog_rows, user_filter):
         normalized = (
             "" if max_value == 0 or score_value == "" else round(score_value / max_value, 4)
         )
-        mastery = 0 if normalized == "" else int(normalized >= MASTERY_THRESHOLD)
+        mastery = "" if normalized == "" else int(normalized >= MASTERY_THRESHOLD)
         duration = ""
         if timestart and timefinish:
             duration = int(timefinish - timestart)

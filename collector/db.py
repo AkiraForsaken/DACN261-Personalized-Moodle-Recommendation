@@ -8,8 +8,9 @@ connection itself, so it can be exercised with a fake cursor in tests.
 import csv
 import json
 import os
-import threading
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,48 +22,27 @@ from .config import (
     t,
 )
 
-class _PerThread(threading.local):
-    """A tiny mapping whose values belong to the calling thread.
-
-    The engine service runs one collection per course in its own thread; a
-    plain module-level dict would let one course's run redirect another's
-    files into its own workspace.
-    """
-
-    def __init__(self):
-        self.values = {"dir": None}
-
-    def __contains__(self, key):
-        return key in self.values
-
-    def __getitem__(self, key):
-        return self.values[key]
-
-    def get(self, key, default=None):
-        return self.values.get(key, default)
-
-    def __setitem__(self, key, value):
-        self.values[key] = value
-
-    def __delitem__(self, key):
-        del self.values[key]
+# The directory of the collection run in progress. A context variable, not a
+# module global: the engine service runs one collection per course in its own
+# thread, and each run sees only its own directory.
+_OUTPUT_DIR = ContextVar("collector_output_dir", default=None)
 
 
-# The directory of the current collection run of this thread (set by
-# run_collection).
-_OUTPUT = _PerThread()
-
-
-def set_output_dir(path):
-    """Direct every CSV of this run to ``path``."""
-    _OUTPUT["dir"] = Path(path)
-    return _OUTPUT["dir"]
+@contextmanager
+def writing_to(path):
+    """Direct every CSV written inside the ``with`` block to ``path``."""
+    token = _OUTPUT_DIR.set(Path(path))
+    try:
+        yield _OUTPUT_DIR.get()
+    finally:
+        _OUTPUT_DIR.reset(token)
 
 
 def output_dir():
-    if _OUTPUT["dir"] is None:
-        raise RuntimeError("No output directory: call set_output_dir() or run_collection()")
-    return _OUTPUT["dir"]
+    directory = _OUTPUT_DIR.get()
+    if directory is None:
+        raise RuntimeError("No output directory: use writing_to() or run_collection()")
+    return directory
 
 
 def question_kc_mapping_file():

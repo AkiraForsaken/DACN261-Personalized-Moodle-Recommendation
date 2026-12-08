@@ -34,7 +34,7 @@ from .config import (
     OUTPUT_DIR_ENV,
     SESSION_GAP_SECONDS,
 )
-from .db import choose_course, resolve_participants, set_output_dir
+from .db import choose_course, resolve_participants, writing_to
 
 __all__ = ["run_collection", "main", "COLLECTION_MANIFEST"]
 
@@ -63,10 +63,14 @@ def run_collection(cursor, course_id=None, output_dir=None, learners=None):
     Contains no connection handling, so it can be driven by a fake cursor in
     tests.
     """
-    collected_at = int(time.time())
     if output_dir is None:
         raise ValueError("run_collection needs an output_dir")
-    directory = set_output_dir(output_dir)
+    with writing_to(output_dir) as directory:
+        return _collect(cursor, course_id, directory, learners)
+
+
+def _collect(cursor, course_id, directory, learners):
+    collected_at = int(time.time())
     course_id, fullname, shortname = choose_course(cursor, course_id)
 
     print("\nResolving participants...")
@@ -76,14 +80,13 @@ def run_collection(cursor, course_id=None, output_dir=None, learners=None):
         print(f"Learner filter: exporting learners {sorted(user_filter)} only")
 
     print("\nCollecting enrolled learner roster...")
-    roster_ids = collect_learner_roster(
-        cursor, course_id, user_filter, subset=learners is not None
-    )
     # Every other learner table holds the roster's learners only: a learner
     # with answers but no roster row (a suspended enrolment, a site-suspended
     # account) would get no is_simulated label and fall into the wrong
     # population downstream.
-    user_filter = {int(learner_id) for learner_id in roster_ids}
+    user_filter = collect_learner_roster(
+        cursor, course_id, user_filter, subset=learners is not None
+    )
 
     print("\nCollecting activity catalog...")
     catalog_rows = collect_activity_catalog(cursor, course_id)
