@@ -134,14 +134,19 @@ def collect_learner_roster(cursor, course_id, user_filter):
           AND e.status = 0
           AND ue.status = 0
           AND u.deleted = 0
-        ORDER BY ue.userid
+          AND u.suspended = 0
+        ORDER BY ue.userid, ue.timestart
         """,
         (course_id,),
     )
-    rows, simulated = [], 0
+    rows, simulated, seen = [], 0, set()
     for user_id, start_time, end_time, idnumber in cursor.fetchall():
         if user_filter is not None and user_id not in user_filter:
             continue
+        if user_id in seen:
+            # Enrolled by two methods (manual and cohort sync, say): one learner.
+            continue
+        seen.add(user_id)
         is_simulated = str(idnumber or "").startswith(SIMULATED_IDNUMBER_PREFIX)
         simulated += is_simulated
         rows.append(

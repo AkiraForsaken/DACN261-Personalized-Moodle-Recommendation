@@ -7,6 +7,7 @@ connection itself, so it can be exercised with a fake cursor in tests.
 
 import csv
 import json
+import threading
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,8 +20,36 @@ from .config import (
     t,
 )
 
-# The directory of the current collection run (set by run_collection).
-_OUTPUT = {"dir": None}
+class _PerThread(threading.local):
+    """A tiny mapping whose values belong to the calling thread.
+
+    The engine service runs one collection per course in its own thread; a
+    plain module-level dict would let one course's run redirect another's
+    files into its own workspace.
+    """
+
+    def __init__(self):
+        self.values = {"dir": None}
+
+    def __contains__(self, key):
+        return key in self.values
+
+    def __getitem__(self, key):
+        return self.values[key]
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+    def __setitem__(self, key, value):
+        self.values[key] = value
+
+    def __delitem__(self, key):
+        del self.values[key]
+
+
+# The directory of the current collection run of this thread (set by
+# run_collection).
+_OUTPUT = _PerThread()
 
 
 def set_output_dir(path):
@@ -129,8 +158,9 @@ def resolve_participants(cursor, course_id):
     """
     Return (userid_filter, role_map).
 
-    userid_filter is None when no filtering should be applied, otherwise a set
-    of user IDs holding one of INCLUDE_ROLES in this course's context.
+    userid_filter is None when no filtering should be applied (the filter is
+    disabled), otherwise the set of user IDs holding one of INCLUDE_ROLES in
+    this course's context (empty when nobody does).
     """
     cursor.execute(
         f"""
@@ -165,11 +195,14 @@ def resolve_participants(cursor, course_id):
     }
 
     if not keep:
+        # Fail closed: exporting every participant would turn teachers and
+        # managers into learners. A course without learners exports none.
         print(
-            f"Role filter: no users matched {sorted(wanted)} - falling back to "
-            "no filtering. Check role assignments (they may sit at category level)."
+            f"Role filter: no users matched {sorted(wanted)} - exporting no learners. "
+            "Check role assignments (they may sit at category level), or set "
+            "MOODLE_INCLUDE_ROLES=all to disable the filter."
         )
-        return None, role_map
+        return set(), role_map
 
     print(f"Role filter: keeping {sorted(keep)} (roles: {sorted(wanted)})")
     return keep, role_map

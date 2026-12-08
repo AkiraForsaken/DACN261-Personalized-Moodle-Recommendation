@@ -46,8 +46,12 @@ def collect_quiz_attempts(cursor, course_id, catalog_rows, user_filter):
             continue
 
         max_value = float(max_score or 0)
-        score_value = float(score or 0)
-        normalized = "" if max_value == 0 else round(score_value / max_value, 4)
+        # NULL sumgrades: finished but not graded yet (a question awaiting
+        # manual grading). The score is unknown, not zero.
+        score_value = "" if score is None else float(score)
+        normalized = (
+            "" if max_value == 0 or score_value == "" else round(score_value / max_value, 4)
+        )
         mastery = 0 if normalized == "" else int(normalized >= MASTERY_THRESHOLD)
         duration = ""
         if timestart and timefinish:

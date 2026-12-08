@@ -76,7 +76,12 @@ def run_collection(cursor, course_id=None, output_dir=None, learners=None):
         print(f"Learner filter: exporting learners {sorted(user_filter)} only")
 
     print("\nCollecting enrolled learner roster...")
-    collect_learner_roster(cursor, course_id, user_filter)
+    roster_ids = collect_learner_roster(cursor, course_id, user_filter)
+    # Every other learner table holds the roster's learners only: a learner
+    # with answers but no roster row (a suspended enrolment, a site-suspended
+    # account) would get no is_simulated label and fall into the wrong
+    # population downstream.
+    user_filter = {int(learner_id) for learner_id in roster_ids}
 
     print("\nCollecting activity catalog...")
     catalog_rows = collect_activity_catalog(cursor, course_id)

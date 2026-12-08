@@ -169,3 +169,36 @@ def test_taking_a_quiz_is_not_counted_as_reviewing_it():
 
     assert classify_event(r"\mod_quiz\event\attempt_viewed", "attempt", "viewed") == "quiz_attempt"
     assert classify_event(r"\mod_quiz\event\attempt_reviewed", "attempt", "reviewed") == "quiz_review"
+
+
+def test_no_matching_role_exports_no_learners_instead_of_every_participant(monkeypatch):
+    monkeypatch.setattr(collector_db, "INCLUDE_ROLES", "student")
+    cursor = FakeCursor([(3, "editingteacher"), (4, "manager")])
+    keep, role_map = collector_db.resolve_participants(cursor, 5)
+    assert keep == set() and set(role_map) == {3, 4}
+
+
+def test_a_learner_enrolled_by_two_methods_is_one_roster_row(tmp_path, monkeypatch):
+    cursor = FakeCursor([(7, 100, 0, ""), (7, 200, 0, ""), (8, 100, 0, "")])
+    monkeypatch.setitem(collector_db._OUTPUT, "dir", tmp_path)
+    monkeypatch.setattr(question_events, "write_csv", lambda *_: None)
+    assert question_events.collect_learner_roster(cursor, 5, None) == ["7", "8"]
+    assert "u.suspended = 0" in cursor.query
+
+
+def test_each_thread_has_its_own_collection_directory(tmp_path):
+    import threading
+
+    collector_db.set_output_dir(tmp_path / "main")
+    seen = {}
+
+    def other():
+        seen["before"] = collector_db._OUTPUT["dir"]
+        collector_db.set_output_dir(tmp_path / "other")
+        seen["after"] = collector_db.output_dir()
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    thread.join()
+    assert seen == {"before": None, "after": tmp_path / "other"}
+    assert collector_db.output_dir() == tmp_path / "main"
