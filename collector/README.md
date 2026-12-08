@@ -21,7 +21,7 @@ From the repository root, in `.venv` (it needs the `mariadb` driver):
 ```bash
 export MOODLE_DOCKER_DBPASS=...                           # see "Configuration"
 python moodle-collector.py --course <id>                  # -> courses/<site>/<id>/data/
-python moodle-collector.py --course <id> --learners 7,12  # only these learners' rows
+python moodle-collector.py --course <id> --learners 7,12 --output-dir /tmp/subset  # only these learners' rows (needs --output-dir)
 ```
 
 Options: `--course` (default `$MOODLE_COURSE_ID`, else the first visible

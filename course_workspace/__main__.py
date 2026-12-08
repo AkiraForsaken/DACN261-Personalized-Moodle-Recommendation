@@ -31,7 +31,11 @@ def main(argv=None):
     if args.command == "list":
         root = default_root()
         for course_file in sorted(root.glob("*/*/course.json")):
-            info = json.loads(course_file.read_text(encoding="utf-8"))
+            try:
+                info = json.loads(course_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                print(f"{course_file.parent}  (unreadable course.json: {error})")
+                continue
             print(f"{course_file.parent}  {info.get('shortname', '')}  {info.get('fullname', '')}")
         return
     workspace = workspace_from_args(args)

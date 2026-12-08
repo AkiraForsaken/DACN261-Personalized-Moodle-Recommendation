@@ -46,6 +46,8 @@ def collect_learning_events(cursor, course_id, catalog_rows, user_filter, kc_by_
         FROM {t('logstore_standard_log')} l
         WHERE l.courseid = ?
           AND l.userid > 0
+          -- "Log in as": an administrator's clicks are not the learner's.
+          AND l.realuserid IS NULL
           AND (
                 l.eventname IN ({name_placeholders})
                 OR {pattern_clause}

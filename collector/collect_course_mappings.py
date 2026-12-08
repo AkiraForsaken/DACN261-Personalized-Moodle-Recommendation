@@ -216,7 +216,17 @@ def _filter_category_id(filtercondition):
         condition = json.loads(filtercondition or "{}")
     except (TypeError, ValueError):
         return None
-    values = (((condition.get("filter") or {}).get("category") or {}).get("values")) or []
+    if not isinstance(condition, dict):
+        return None
+    category = (condition.get("filter") or {}).get("category") if isinstance(
+        condition.get("filter"), dict
+    ) else None
+    values = (category.get("values") if isinstance(category, dict) else None) or []
+    if not isinstance(values, list):
+        values = [values]
+    if len(values) > 1:
+        # A slot drawing from several categories has no single KC.
+        return None
     candidate = values[0] if values else condition.get("questioncategoryid")
     try:
         return int(candidate)
@@ -280,10 +290,10 @@ def _read_question_tags(cursor, entry_ids):
         f"""
         SELECT qv.questionbankentryid, qv.version, tg.name
         FROM {t('question_versions')} qv
-        JOIN {t('tag_instance')} ti
+        LEFT JOIN {t('tag_instance')} ti
           ON ti.component = 'core_question' AND ti.itemtype = 'question'
          AND ti.itemid = qv.questionid
-        JOIN {t('tag')} tg ON tg.id = ti.tagid
+        LEFT JOIN {t('tag')} tg ON tg.id = ti.tagid
         WHERE qv.questionbankentryid IN ({placeholders})
         """,
         tuple(int(entry_id) for entry_id in entry_ids),
@@ -293,7 +303,9 @@ def _read_question_tags(cursor, entry_ids):
         entry_id, version = int(entry_id), int(version or 0)
         if version > latest.get(entry_id, -1):
             latest[entry_id], tags[entry_id] = version, []
-        if version == latest[entry_id]:
+        # The latest version without tags (a NULL row) has none: older
+        # versions' tags must not come back.
+        if version == latest[entry_id] and name is not None:
             tags[entry_id].append(str(name).strip().lower())
     return tags
 
@@ -341,7 +353,7 @@ def _read_module_competencies(cursor, course_id):
         FROM {t('competency_modulecomp')} mc
         JOIN {t('competency')} c ON c.id = mc.competencyid
         JOIN {t('course_modules')} cm ON cm.id = mc.cmid
-        WHERE cm.course = ?
+        WHERE cm.course = ? AND cm.deletioninprogress = 0
         ORDER BY mc.cmid, mc.sortorder, mc.id
         """,
         (course_id,),
@@ -419,8 +431,12 @@ def build_course_mappings(entry_rows):
     return kc_catalog, question_map
 
 
-def build_kc_topic_map(question_map, usage, catalog_rows):
-    """KC -> topic rows from the quizzes that use each KC's questions."""
+def build_kc_topic_map(question_map, usage, catalog_rows, random_slots=None):
+    """KC -> topic rows from the quizzes that use each KC's questions.
+
+    ``random_slots`` (``[(quiz_id, kc_id), ...]``) adds the KCs of random
+    slots, so a quiz nobody has attempted yet still places its KCs.
+    """
     quiz_topic = {
         int(row["activity_id"]): row["topic"]
         for row in catalog_rows
@@ -434,6 +450,10 @@ def build_kc_topic_map(question_map, usage, catalog_rows):
         topic = quiz_topic.get(quiz_id)
         if kc_id and topic:
             pairs.add((kc_id, topic))
+    for quiz_id, kc_id in random_slots or ():
+        topic = quiz_topic.get(int(quiz_id))
+        if kc_id and topic:
+            pairs.add((str(kc_id), topic))
     return [
         {"kc_id": kc_id, "topic": topic, "mapping_version": version}
         for kc_id, topic in sorted(pairs)
@@ -726,9 +746,9 @@ def collect_course_mappings(
                 f"WARNING: {unmapped:,} question-bank entries sit in categories "
                 "without an idnumber and are not mapped to a KC."
             )
-    kc_topic_map = build_kc_topic_map(question_map, usage, catalog_rows)
     module_kcs = _read_module_competencies(cursor, course_id)
     random_slots = _read_random_slot_kcs(cursor, course_id)
+    kc_topic_map = build_kc_topic_map(question_map, usage, catalog_rows, random_slots)
     kc_activity_map, unknown_idnumbers = build_kc_activity_map(
         kc_catalog, question_map, usage, catalog_rows, module_kcs, random_slots
     )

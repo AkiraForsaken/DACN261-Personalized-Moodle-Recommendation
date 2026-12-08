@@ -1,31 +1,20 @@
-import os
-import mariadb
+"""Connection check: python collector/test-collector.py (same MOODLE_* settings as the collector)."""
 
-DB_PASSWORD = os.getenv("MOODLE_DOCKER_DBPASS")
+import sys
+from pathlib import Path
 
-conn = mariadb.connect(
-    host="127.0.0.1",
-    port=3306,
-    database="moodle",
-    user="moodle",
-    password=DB_PASSWORD,
-)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from collector import connect  # noqa: E402
+from collector.config import t  # noqa: E402
+
+conn = connect()
 cursor = conn.cursor()
-
 cursor.execute("SELECT DATABASE(), VERSION()")
-
-row = cursor.fetchone()
-
-print("Database:", row[0])
-print("MariaDB version:", row[1])
-
-cursor.execute("""
-    SELECT COUNT(*)
-    FROM m_logstore_standard_log
-""")
-
+database, version = cursor.fetchone()
+print("Database:", database)
+print("MariaDB version:", version)
+cursor.execute(f"SELECT COUNT(*) FROM {t('logstore_standard_log')}")
 print("Total Moodle log events:", cursor.fetchone()[0])
-
 cursor.close()
 conn.close()

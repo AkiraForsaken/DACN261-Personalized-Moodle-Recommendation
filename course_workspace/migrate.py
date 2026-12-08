@@ -22,6 +22,9 @@ COURSE_DATASET = "moodle_kt"
 # Collector outputs and simulation records that sat directly in data/.
 DATA_FILES = (
     "activity_catalog.csv",
+    "collection_manifest.json",
+    "kc_mapping_report.json",
+    "question_metadata.csv",
     "course_modules_completion.csv",
     "kc_activity_map.csv",
     "kc_catalog.csv",
@@ -72,6 +75,13 @@ def plan(workspace, project_root=PROJECT_ROOT):
     ]
     existing = [(source, target) for source, target in moves if source.exists()]
     clashes = [str(target) for _, target in existing if target.exists()]
+    # apply() also writes the course's kt/data_config.json: a different one
+    # already there is a clash (the same one is a finished migration).
+    wanted = _course_config(root)
+    course_config = workspace.kt / "data_config.json"
+    if wanted is not None and course_config.exists():
+        if json.loads(course_config.read_text(encoding="utf-8")) != wanted:
+            clashes.append(str(course_config))
     if clashes:
         raise ValueError(f"The workspace already has: {clashes[:5]}; nothing was moved")
     return existing
@@ -93,21 +103,35 @@ def _rewrite_json(path, update):
     return True
 
 
-def _move_data_config(workspace, project_root):
-    """The course entry of the tracked benchmark config -> the course's own config."""
+def _course_config_entry(project_root):
+    """The course's entry in the tracked benchmark config, if it still has one."""
     tracked = Path(project_root) / "knowledge_tracing/configs/data_config.json"
     if not tracked.is_file():
+        return None
+    return json.loads(tracked.read_text(encoding="utf-8")).get(COURSE_DATASET)
+
+
+def _move_data_config(workspace, project_root):
+    """Copy the course entry of the benchmark config into the course's own config.
+
+    The tracked file under ``knowledge_tracing/configs/`` is the benchmark's
+    and is never written; its old course entry is left for the user to remove.
+    """
+    config = _course_config(project_root)
+    if config is None:
         return False
-    configs = json.loads(tracked.read_text(encoding="utf-8"))
-    entry = configs.pop(COURSE_DATASET, None)
-    if entry is None:
-        return False
-    entry = {**entry, "dpath": "pykt", "mapping_dir": "processed"}
     target = workspace.kt / "data_config.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps({COURSE_DATASET: entry}, indent=2), encoding="utf-8")
-    tracked.write_text(json.dumps(configs, indent=2), encoding="utf-8")
+    target.write_text(json.dumps(config, indent=2), encoding="utf-8")
     return True
+
+
+def _course_config(project_root):
+    """The course's own data_config.json content, from the benchmark entry."""
+    entry = _course_config_entry(project_root)
+    if entry is None:
+        return None
+    return {COURSE_DATASET: {**entry, "dpath": "pykt", "mapping_dir": "processed"}}
 
 
 def apply(workspace, project_root=PROJECT_ROOT, log=print):
