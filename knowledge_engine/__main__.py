@@ -140,7 +140,11 @@ def main(argv=None):
         report = oracle_report(
             args.data_dir, workspace.kt, plan, workspace.active_model_file, args.reps, args.seed
         )
-        directory = write_report(report, workspace.kt, workspace.active_model_file)
+        manifest = workspace.data / "collection_manifest.json"
+        offline = manifest.is_file() and json.loads(manifest.read_text(encoding="utf-8")).get("offline_only")
+        # A frozen or EdNet copy keeps its record exactly as made.
+        directory = write_report(report, workspace.kt, workspace.active_model_file,
+                                 update_record=not offline)
         print(to_markdown(report))
         print(f"Written to {directory}/oracle_report.md and .json")
         if not report["all_checks_passed"]:

@@ -204,6 +204,11 @@ def current_mapping_version(data_dir, events=None):
             return str(versions[0])
     if events is not None and not events.empty:
         versions = events["mapping_version"].dropna().unique()
+        if len(versions) > 1:
+            raise ValueError(
+                f"Answer events mix mapping versions {sorted(map(str, versions))}; "
+                "collect the course again so every answer uses one mapping"
+            )
         if len(versions) == 1:
             return str(versions[0])
     return None

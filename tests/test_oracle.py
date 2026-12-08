@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from experiments.course_gate.oracle import oracle_report, plan_answers
+from experiments.course_gate.oracle import oracle_report, plan_answers, to_markdown
 from knowledge_engine.simulator import simulate_plan
 from moodle_setup.plan import PlanMismatch, annotate_plan, is_annotated
 
@@ -165,3 +165,22 @@ def test_the_bootstrap_is_reproducible_under_its_seed(tmp_path):
 
     assert first["auc_ci_95"] == again["auc_ci_95"]
     assert first["paired_gap_ci_95"] == again["paired_gap_ci_95"]
+
+
+def test_a_frozen_record_is_left_as_it_is_and_paths_are_relative(tmp_path, monkeypatch):
+    from experiments.course_gate.oracle import write_report
+
+    plan = _annotated()
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    data_dir, kt_dir = _write_course(tmp_path, plan)
+    report = oracle_report(data_dir, kt_dir, tmp_path / "plan.json", reps=20)
+    assert "BKT (default)" in to_markdown(report)
+    record = tmp_path / "active_model.json"
+    record.write_text(json.dumps({"phase": 2}))
+
+    write_report(report, kt_dir, record, update_record=False)
+    assert json.loads(record.read_text()) == {"phase": 2}
+
+    write_report(report, kt_dir, record)
+    noted = json.loads(record.read_text())["oracle"]["report"]
+    assert not noted.startswith("/") and noted.endswith("oracle_report.md")

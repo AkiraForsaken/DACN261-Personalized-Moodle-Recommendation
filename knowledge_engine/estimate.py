@@ -38,12 +38,19 @@ def choose_estimator(active_model, population, mapping_version):
             f"the promoted model was trained on {active_model.get('training_population')!r} "
             f"data, not {population!r}"
         )
-    if active_model.get("mapping_version") != mapping_version:
+    if not _same_mapping(active_model, mapping_version):
         return (
             "bkt",
             "the question-to-KC mapping changed since training; retrain required",
         )
     return "deep", active_model.get("reason", "promoted deep model")
+
+
+def _same_mapping(active_model, mapping_version):
+    """Was the record made on this question mapping? An unknown version on
+    either side never counts as the same mapping."""
+    recorded = active_model.get("mapping_version")
+    return recorded is not None and mapping_version is not None and recorded == mapping_version
 
 
 def fitted_bkt_params(active_model, population, mapping_version, kt_dir):
@@ -57,7 +64,7 @@ def fitted_bkt_params(active_model, population, mapping_version, kt_dir):
         not relative
         or active_model.get("estimator") != "bkt_fitted"
         or active_model.get("training_population") != population
-        or active_model.get("mapping_version") != mapping_version
+        or not _same_mapping(active_model, mapping_version)
         or kt_dir is None
     ):
         return None
@@ -84,7 +91,7 @@ def bkt_stage(active_model, population, mapping_version, force_estimator=None):
     trained = (
         int(active_model.get("phase") or 1) >= 2
         and active_model.get("training_population") == population
-        and active_model.get("mapping_version") == mapping_version
+        and _same_mapping(active_model, mapping_version)
     )
     return 2 if trained and force_estimator is None else 1
 
@@ -160,16 +167,16 @@ def estimate(
 
     frames = []
     if deep_populations:
+        deep_learners = [lid for lid in learner_ids if population(lid) in deep_populations]
         deep_states = deep.estimate_states(
             data_dir,
             output_dir / "deep_export",
             kt_dir if kt_dir is not None else course_kt_dir(active_model_file),
             as_of=as_of_iso,
             mapping_version=mapping_version,
+            learner_ids=deep_learners,
         )
-        # The export scores every learner of the model's training split too;
-        # keep only the learners of this export (a per-learner refresh, an
-        # ``as_of`` cutoff) whose population the model was promoted for.
+        # Only the learners asked for are scored; the filter is a safeguard.
         current = set(map(str, learner_ids))
         keep = deep_states["learner_id"].astype(str).isin(current) & deep_states[
             "learner_id"

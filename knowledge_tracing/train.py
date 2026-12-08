@@ -95,8 +95,10 @@ def train_one(
 ) -> dict:
     mcfg = model_cfgs[model_name]["model_config"]
     tcfg = dict(model_cfgs[model_name]["training"])
-    if epochs_override:
-        tcfg["num_epochs"] = epochs_override
+    if epochs_override is not None:
+        if int(epochs_override) < 1:
+            raise ValueError(f"--epochs must be at least 1, got {epochs_override}")
+        tcfg["num_epochs"] = int(epochs_override)
 
     run_dir = Path(run_dir) if run_dir else (
         dataset_artifacts_dir(dataset_name) / model_name / f"seed{seed}"

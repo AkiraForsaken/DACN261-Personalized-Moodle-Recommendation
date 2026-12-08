@@ -30,6 +30,7 @@ There is no oracle for real learners; this applies to simulated data only.
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -189,14 +190,46 @@ def _bootstrap(targets, columns, reps, seed):
 
     def interval(values):
         values = values[~np.isnan(values)]
+        if not len(values):
+            return None
         return [round(float(np.percentile(values, 2.5)), 4), round(float(np.percentile(values, 97.5)), 4)]
 
     gaps = {
         f"{a}_minus_{b}": interval(draws[a] - draws[b])
-        for a, b in (("deep", "bkt"), ("oracle", "deep"), ("oracle", "bkt"))
+        for a, b in (("deep", "bkt"), ("deep", "bkt_fitted"), ("deep", "logistic"),
+                     ("oracle", "deep"), ("oracle", "bkt_fitted"), ("oracle", "bkt"))
         if a in draws and b in draws
     }
     return {name: interval(values) for name, values in draws.items()}, gaps
+
+
+# Every score the gate compares, plus the oracle. "bkt" is default BKT (the
+# cold-start parameters), the column phase.deep_test_targets computes.
+SCORES = ("oracle", "deep", "bkt_fitted", "logistic", "bkt")
+LABELS = {"oracle": "oracle (generator probability)", "bkt_fitted": "BKT (fitted)",
+          "logistic": "logistic (cross-fitted)", "bkt": "BKT (default)"}
+
+
+def _gate_opponents(data_config, n_targets):
+    """Fitted BKT and the cross-fitted logistic baseline, scored exactly as the gate does."""
+    from knowledge_engine import opponents
+    from knowledge_engine.phase import _item_kc
+
+    dpath = Path(data_config["dpath"])
+    if not (dpath / str(data_config.get("train_valid_file", ""))).is_file():
+        # No training split at hand: the report shows the oracle, the deep model and default BKT.
+        return np.full(n_targets, np.nan), np.full(n_targets, np.nan)
+    tv = pd.read_csv(dpath / data_config["train_valid_file"])
+    test = pd.read_csv(dpath / data_config["test_file"])
+    train_rows = tv[tv["fold"] == 0]
+    p_fitted = opponents.bkt_predictions(test, opponents.fit_bkt_on_train(train_rows))
+    p_logistic, _ = opponents.crossfit_logistic(
+        train_rows, test, _item_kc(data_config), data_config["num_q"], data_config["num_c"]
+    )
+    for name, values in (("fitted BKT", p_fitted), ("logistic", p_logistic)):
+        if len(values) != n_targets:
+            raise RuntimeError(f"{name}: {len(values)} predictions for {n_targets} targets")
+    return np.asarray(p_fitted, dtype=float), np.asarray(p_logistic, dtype=float)
 
 
 def _redrawn_oracle(p, reps, seed):
@@ -244,6 +277,7 @@ def oracle_report(data_dir, kt_dir, plan_path, active_model_file=None, reps=DEFA
     )
     target_check["passed"] = target_check["passed"] and target_check["prediction_dump_agrees"]
     targets["deep"] = deep if len(deep) == len(targets) else np.nan
+    targets["bkt_fitted"], targets["logistic"] = _gate_opponents(data_config, len(targets))
 
     recorded = (plan["manifest"].get("annotated") or {}).get(
         "oracle_auc_all_answers", plan["manifest"].get("ceiling_auc")
@@ -258,23 +292,27 @@ def oracle_report(data_dir, kt_dir, plan_path, active_model_file=None, reps=DEFA
     }
     usable = targets.dropna(subset=["oracle", "deep"])
     y = usable["response"].to_numpy()
-    auc = {name: round(_auc(y, usable[name]), 4) for name in ("oracle", "deep", "bkt")}
+    scored = tuple(name for name in SCORES if usable[name].notna().all())
+    auc = {name: round(_auc(y, usable[name]), 4) for name in scored}
     gate = {}
     if active_model_file and Path(active_model_file).is_file():
         gate = json.loads(Path(active_model_file).read_text(encoding="utf-8")).get("gate", {})
     if gate:
-        checks["gate_reproduced"] = {
-            "recorded": {"deep": round(gate["deep"]["auc"], 4), "bkt": round(gate["bkt"]["auc"], 4),
-                         "n_targets": gate.get("n_targets")},
-            "recomputed": {"deep": auc["deep"], "bkt": auc["bkt"], "n_targets": int(len(usable))},
-        }
+        recorded = {"deep": round(gate["deep"]["auc"], 4), "bkt": round(gate["bkt"]["auc"], 4),
+                    "n_targets": gate.get("n_targets")}
+        recomputed = {"deep": auc["deep"], "bkt": auc["bkt"], "n_targets": int(len(usable))}
+        for name in ("bkt_fitted", "logistic"):
+            if name in auc and name in (gate.get("auc") or {}):
+                recorded[name] = round(gate["auc"][name], 4)
+                recomputed[name] = auc[name]
+        checks["gate_reproduced"] = {"recorded": recorded, "recomputed": recomputed}
         checks["gate_reproduced"]["passed"] = (
             checks["gate_reproduced"]["recorded"] == checks["gate_reproduced"]["recomputed"]
         )
-    intervals, gaps = _bootstrap(usable, ["oracle", "deep", "bkt"], reps, seed)
+    intervals, gaps = _bootstrap(usable, list(scored), reps, seed)
     headroom = {
         name: round((auc[name] - 0.5) / (auc["oracle"] - 0.5), 3) if auc["oracle"] > 0.5 else None
-        for name in ("deep", "bkt")
+        for name in scored if name != "oracle"
     }
     inputs = {
         "plan": plan_path,
@@ -303,6 +341,10 @@ def oracle_report(data_dir, kt_dir, plan_path, active_model_file=None, reps=DEFA
     }
 
 
+def _span(interval, joiner="-"):
+    return "n/a" if not interval else f"{interval[0]}{joiner}{interval[1]}"
+
+
 def to_markdown(report):
     auc, ci, gaps = report["auc"], report["auc_ci_95"], report["paired_gap_ci_95"]
     lines = [
@@ -315,14 +357,14 @@ def to_markdown(report):
         "",
         "| Score | AUC | 95 % CI | share of oracle headroom above 0.5 |",
         "| --- | --- | --- | --- |",
-        f"| oracle (generator probability) | {auc['oracle']} | {ci['oracle'][0]}-{ci['oracle'][1]} | 1 |",
-        f"| {report['model']['name']} | {auc['deep']} | {ci['deep'][0]}-{ci['deep'][1]} | "
-        f"{report['share_of_oracle_headroom']['deep']} |",
-        f"| BKT | {auc['bkt']} | {ci['bkt'][0]}-{ci['bkt'][1]} | {report['share_of_oracle_headroom']['bkt']} |",
+        *(f"| {report['model']['name'] if name == 'deep' else LABELS[name]} | {auc[name]} | "
+          f"{_span(ci.get(name))} | {1 if name == 'oracle' else report['share_of_oracle_headroom'][name]} |"
+          for name in SCORES if name in auc),
         "",
         "| Paired gap | 95 % CI |",
         "| --- | --- |",
-        *(f"| {name.replace('_minus_', ' - ')} | {v[0]} to {v[1]} |" for name, v in gaps.items()),
+        *(f"| {' - '.join(LABELS.get(part, report['model']['name']) for part in name.split('_minus_'))} | "
+          f"{_span(v, ' to ')} |" for name, v in gaps.items()),
         "",
         f"Oracle with outcomes redrawn from its own probabilities: mean "
         f"{report['oracle_redrawn_outcomes']['mean']}, 95 % "
@@ -350,8 +392,13 @@ def to_markdown(report):
     return "\n".join(lines) + "\n"
 
 
-def write_report(report, kt_dir, active_model_file=None):
-    """Write oracle_report.json/.md next to the course model's evaluation; note it in the record."""
+def write_report(report, kt_dir, active_model_file=None, update_record=True):
+    """Write oracle_report.json/.md next to the course model's evaluation.
+
+    With ``update_record`` the course's active-model record also notes the
+    oracle (path relative to the kt folder). A frozen, offline-only copy is
+    left exactly as frozen: pass ``update_record=False``.
+    """
     from knowledge_tracing.kt_common import dataset_artifacts_dir, use_course_kt_dir
 
     with use_course_kt_dir(kt_dir):
@@ -359,7 +406,7 @@ def write_report(report, kt_dir, active_model_file=None):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / f"{REPORT_NAME}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     (directory / f"{REPORT_NAME}.md").write_text(to_markdown(report), encoding="utf-8")
-    if active_model_file and Path(active_model_file).is_file():
+    if update_record and active_model_file and Path(active_model_file).is_file():
         record = json.loads(Path(active_model_file).read_text(encoding="utf-8"))
         # Added after the decision; the gate itself is unchanged.
         record["oracle"] = {
@@ -367,7 +414,8 @@ def write_report(report, kt_dir, active_model_file=None):
             "oracle_auc": report["auc"]["oracle"],
             "oracle_auc_ci": report["auc_ci_95"]["oracle"],
             "all_checks_passed": report["all_checks_passed"],
-            "report": str(directory / f"{REPORT_NAME}.md"),
+            # Relative to the kt folder, so the record reads the same on any machine.
+            "report": os.path.relpath((directory / f"{REPORT_NAME}.md").resolve(), Path(kt_dir).resolve()),
         }
         if "simulator_ceiling_auc" in record:
             record["oracle_auc_all_answers"] = record.pop("simulator_ceiling_auc")

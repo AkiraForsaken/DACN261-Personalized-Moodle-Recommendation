@@ -24,6 +24,7 @@ vocabulary, so a promoted model is never patched in place.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -110,6 +111,21 @@ GATE_RULE = (
 )
 
 
+def kcs_without_training_answers(data_config):
+    """KC ids of the course map with no question answered in the training fold."""
+    import pandas as pd
+
+    sys.path.insert(0, str(KT_DIR))
+    from export_states import load_training_question_ids
+
+    mapping_dir = Path(data_config.get("mapping_dir") or Path(data_config["dpath"]).parent)
+    questions = pd.read_csv(mapping_dir / "question_map.csv", dtype={"kc_id": str})
+    concepts = pd.read_csv(mapping_dir / "concept_map.csv", dtype={"kc_id": str})
+    trained = load_training_question_ids(data_config)
+    supported = set(questions.loc[questions["questions"].isin(trained), "kc_id"])
+    return sorted(set(concepts["kc_id"]) - supported)
+
+
 def decide_promotion(differences, opponents=("bkt_fitted", "logistic")):
     """Promote the deep model only if it beats every opponent beyond sampling noise.
 
@@ -123,6 +139,8 @@ def decide_promotion(differences, opponents=("bkt_fitted", "logistic")):
         entry = differences.get(f"deep - {opponent}")
         if entry is None:
             return False, f"no comparison with {opponent}"
+        if entry.get("ci_95") is None:
+            return False, f"no interval against {opponent} (too few test learners)"
         low, high = entry["ci_95"]
         text = f"{opponent}: {entry['difference']:+.4f} [{low:+.4f}, {high:+.4f}]"
         (passed if low > 0 else failed).append(text)
@@ -325,7 +343,7 @@ def _item_kc(data_config):
     return questions["concepts"].to_numpy()
 
 
-def run_gate(data_config, artifacts_dir, selection, kt_dir, reps=1000):
+def run_gate(data_config, artifacts_dir, selection, kt_dir, reps=config.GATE_BOOTSTRAP_REPS):
     """Score default BKT, fitted BKT, the logistic baseline and the deep model
     on the deep model's test targets; fit the temperature on validation.
 
@@ -407,9 +425,10 @@ def run_gate(data_config, artifacts_dir, selection, kt_dir, reps=1000):
         if int(concept) in kc_ids
     }
     defaults = {k: v for k, v in vars(DEFAULT_PARAMS).items()}
+    kcs_fitted = sum(1 for p in fitted_by_kc.values() if p != defaults)
     write_json(params_file, {
         "method": "per-KC grid maximum likelihood on the training learners",
-        "kcs_fitted": sum(1 for p in fitted_by_kc.values() if p != defaults),
+        "kcs_fitted": kcs_fitted,
         "kcs_kept_default": sum(1 for p in fitted_by_kc.values() if p == defaults),
         "default": defaults,
         "params_by_kc": fitted_by_kc,
@@ -418,8 +437,24 @@ def run_gate(data_config, artifacts_dir, selection, kt_dir, reps=1000):
         **gate,
         "ece": ece,
         "calibration": calibration,
+        "kcs_fitted": kcs_fitted,
         "bkt_parameters_file": str(Path("artifacts") / BKT_FITTED_FILE),
     }
+
+
+def _clear_previous_training(kt_dir):
+    """Remove the previous run's deep-model checkpoints and predictions.
+
+    ``evaluate.py`` reads every ``seed*/`` folder it finds: a retrain with
+    fewer seeds, or on another population, must not leave old checkpoints
+    for it to score. Only folders inside the course's own ``kt/artifacts``.
+    """
+    artifacts = (Path(kt_dir) / "artifacts").resolve()
+    if not artifacts.is_relative_to(Path(kt_dir).resolve()):
+        raise ValueError(f"{artifacts} is outside {kt_dir}")
+    for stale in (artifacts / DEEP_MODEL, artifacts / "evaluation" / "predictions"):
+        if stale.is_dir():
+            shutil.rmtree(stale)
 
 
 def _run(script, *args, kt_dir):
@@ -506,6 +541,7 @@ def train(
         write_json(active_model_file, record)
         return record
 
+    _clear_previous_training(kt_dir)
     events_file = _training_events_file(data_dir, events, len(all_events), prepared_dir)
     mapping_file = data_dir / QUESTION_KC_MAP_FILE
     _run(
@@ -584,13 +620,25 @@ def train(
             kt_dir,
         )
     promoted, reason = decide_promotion(gate["differences"])
-    fitted_wins = gate["auc"]["bkt_fitted"] >= gate["auc"]["bkt_default"]
+    if promoted:
+        with use_course_kt_dir(kt_dir):
+            unsupported = kcs_without_training_answers(load_data_config(config.DEEP_DATASET_NAME))
+        if unsupported:
+            # The deep model cannot score a KC none of its training learners answered:
+            # promoting it would stop every later estimate of the course.
+            promoted = False
+            reason = (f"deep model not promoted: {len(unsupported)} KC(s) have no question answered "
+                      f"by a training learner, so it could not score them ({', '.join(unsupported[:10])})")
+    # Fitted BKT takes charge only if fitting changed at least one KC and its
+    # unrounded held-out AUC is higher than default BKT's.
+    exact = gate.get("auc_exact", gate["auc"])
+    fitted_wins = gate.get("kcs_fitted", 1) > 0 and exact["bkt_fitted"] > exact["bkt_default"]
     if promoted:
         estimator = DEEP_MODEL
     else:
         estimator = BKT_FITTED_NAME if fitted_wins else BKT_MODEL_NAME
         reason += (
-            "; fitted BKT is in charge (its held-out AUC is at least default BKT's)"
+            "; fitted BKT is in charge (its held-out AUC is higher than default BKT's)"
             if fitted_wins
             else "; default BKT stays in charge (fitting did not raise its held-out AUC)"
         )
@@ -611,6 +659,7 @@ def train(
             "bkt": {k: bkt[k] for k in ("auc", "accuracy", "log_loss")},
             "deep": {k: deep[k] for k in ("auc", "accuracy", "log_loss")},
             "auc": gate["auc"],
+            "kcs_fitted": gate.get("kcs_fitted"),
             "auc_ci_95": gate["auc_ci_95"],
             "differences": gate["differences"],
             "bootstrap": gate["bootstrap"],

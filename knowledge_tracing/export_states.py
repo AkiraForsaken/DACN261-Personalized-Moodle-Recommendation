@@ -575,8 +575,16 @@ def export_states(
     show_progress: bool = True,
     dataset_name: str = DATASET_NAME,
     learner_roster_path: Path | None = None,
+    learner_ids: list[str] | None = None,
 ) -> pd.DataFrame:
+    """Score every KC of the chosen learners with the selected checkpoint.
+
+    ``learner_ids`` given (the course engine): exactly those learners, with
+    their own answers only; nobody else is scored or written. Otherwise the
+    model's split learners plus the active roster (the benchmark export).
+    """
     normalized_as_of = normalize_as_of(as_of)
+    targets = None if learner_ids is None else sorted(set(map(str, learner_ids)))
 
     def progress(message: str) -> None:
         if show_progress:
@@ -613,7 +621,10 @@ def export_states(
     learner_ids = sorted(assignments["learner_id"].dropna().unique().tolist())
     if not learner_ids:
         raise ValueError("split_assignments.csv contains no learners")
-    if learner_roster_path is not None:
+    if targets is not None:
+        learner_ids = targets
+        events = events[events["learner_id"].astype(str).isin(set(targets))].copy()
+    elif learner_roster_path is not None:
         roster_path = Path(learner_roster_path)
         if not roster_path.is_file():
             raise FileNotFoundError(f"Learner roster does not exist: {roster_path}")
@@ -658,8 +669,10 @@ def export_states(
     mapped_items = question_map.set_index("item_id")["kc_id"]
     if not events["kc_id"].eq(events["item_id"].map(mapped_items)).all():
         raise ValueError("Source item-to-KC assignments differ from question_map.csv")
-    mapped_dimensions = concept_map.set_index("kc_id")["kc_dimension"]
-    if not events["kc_dimension"].eq(events["kc_id"].map(mapped_dimensions)).all():
+    # Dimensions compare case- and space-insensitively (prepare_data accepts both).
+    mapped_dimensions = concept_map.set_index("kc_id")["kc_dimension"].astype(str).str.strip().str.lower()
+    source_dimensions = events["kc_dimension"].astype(str).str.strip().str.lower()
+    if not source_dimensions.eq(events["kc_id"].map(mapped_dimensions)).all():
         raise ValueError("Source KC dimensions differ from concept_map.csv")
 
     all_questions = question_map.sort_values("questions").reset_index(drop=True)

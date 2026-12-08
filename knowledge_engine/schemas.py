@@ -65,6 +65,8 @@ def validate_states(states):
         )
     for column in ("observed_accuracy", "predicted_correctness", "p_mastery"):
         values = pd.to_numeric(states[column], errors="coerce")
+        if (states[column].notna() & values.isna()).any():
+            raise ValueError(f"Knowledge-state column {column!r} holds non-numeric values")
         if (values.notna() & ~values.between(0, 1)).any():
             raise ValueError(f"Knowledge-state column {column!r} is outside [0, 1]")
     attempts = pd.to_numeric(states["attempt_count"], errors="coerce")
