@@ -79,7 +79,10 @@ def load_question_kc_mapping(path=None):
         rows = list(reader)
 
     if not rows:
-        raise ValueError(f"Question-to-KC mapping has no rows: {path}")
+        # A course without KC-tagged question categories yet: no answer can
+        # be mapped, so the answer export is skipped (as without a mapping).
+        print(f"WARNING: question-to-KC mapping has no rows: {path}")
+        return None
     mapping = {}
     versions = set()
     for row in rows:
@@ -110,7 +113,7 @@ def load_question_kc_mapping(path=None):
     return mapping
 
 
-def collect_learner_roster(cursor, course_id, user_filter):
+def collect_learner_roster(cursor, course_id, user_filter, subset=False):
     """Return active enrolled users, including learners without activity yet.
 
     The population is recorded per learner: ``is_simulated`` is 1 for an
@@ -160,13 +163,17 @@ def collect_learner_roster(cursor, course_id, user_filter):
         )
     learner_ids = [row["learner_id"] for row in rows]
     write_csv("learner_roster.csv", rows, ROSTER_COLUMNS)
-    _label_simulated_export(simulated, len(rows))
+    _label_simulated_export(simulated, len(rows), subset=subset)
     return learner_ids
 
 
-def _label_simulated_export(simulated_learners, total_learners):
+def _label_simulated_export(simulated_learners, total_learners, subset=False):
     directory = output_dir()
     marker = directory / SIMULATION_MANIFEST_NAME
+    if not simulated_learners and subset:
+        # A learner subset says nothing about the cohort's simulated learners.
+        marker.unlink(missing_ok=True)
+        return
     if not simulated_learners:
         marker.unlink(missing_ok=True)
         # The simulated learners were removed: their plan no longer describes the data.
@@ -203,8 +210,22 @@ def _label_simulated_export(simulated_learners, total_learners):
     )
 
 
-def _read_scored_question_attempts(cursor, course_id):
-    """Read the final graded step and response bounds for completed attempts."""
+def _read_scored_question_attempts(cursor, course_id, user_ids=None):
+    """Read the final graded step and response bounds for completed attempts.
+
+    The step statistics are aggregated over this course's attempts only (and
+    ``user_ids`` when given), not over the site's whole step table. The
+    answer's time is its graded step's, but never later than the attempt's
+    finish: a teacher's regrade days later adds a graded step and must not
+    move the original answer forward in time.
+    """
+    if user_ids is not None and not user_ids:
+        return []
+    users_sql, users_args = "", []
+    if user_ids is not None:
+        ids = sorted(int(u) for u in user_ids)
+        users_sql = f" AND {{alias}}.userid IN ({', '.join('?' for _ in ids)})"
+        users_args = ids
     cursor.execute(
         f"""
         SELECT
@@ -214,8 +235,12 @@ def _read_scored_question_attempts(cursor, course_id):
             qa.attempt,
             qat.id,
             qbe.id,
-            first_step.first_time,
-            graded_step.timecreated,
+            steps.first_time,
+            CASE
+                WHEN qa.timefinish > 0 AND qa.timefinish < graded_step.timecreated
+                THEN qa.timefinish
+                ELSE graded_step.timecreated
+            END AS answered_time,
             graded_step.fraction,
             qat.maxmark
         FROM {t('quiz_attempts')} qa
@@ -226,26 +251,28 @@ def _read_scored_question_attempts(cursor, course_id):
         JOIN {t('question_bank_entries')} qbe
           ON qbe.id = qv.questionbankentryid
         JOIN (
-            SELECT questionattemptid, MIN(timecreated) AS first_time
-            FROM {t('question_attempt_steps')}
-            GROUP BY questionattemptid
-        ) first_step ON first_step.questionattemptid = qat.id
-        JOIN (
-            SELECT questionattemptid, MAX(sequencenumber) AS graded_sequence
-            FROM {t('question_attempt_steps')}
-            WHERE fraction IS NOT NULL
-            GROUP BY questionattemptid
-        ) latest_graded
-          ON latest_graded.questionattemptid = qat.id
+            SELECT qas.questionattemptid,
+                   MIN(qas.timecreated) AS first_time,
+                   MAX(CASE WHEN qas.fraction IS NOT NULL THEN qas.sequencenumber END)
+                       AS graded_sequence
+            FROM {t('question_attempt_steps')} qas
+            JOIN {t('question_attempts')} qat2 ON qat2.id = qas.questionattemptid
+            JOIN {t('quiz_attempts')} qa2 ON qa2.uniqueid = qat2.questionusageid
+            JOIN {t('quiz')} q2 ON q2.id = qa2.quiz
+            WHERE q2.course = ? AND qa2.preview = 0 AND qa2.state = 'finished'
+                  {users_sql.format(alias="qa2")}
+            GROUP BY qas.questionattemptid
+        ) steps ON steps.questionattemptid = qat.id
         JOIN {t('question_attempt_steps')} graded_step
           ON graded_step.questionattemptid = qat.id
-         AND graded_step.sequencenumber = latest_graded.graded_sequence
+         AND graded_step.sequencenumber = steps.graded_sequence
         WHERE q.course = ?
           AND qa.preview = 0
           AND qa.state = 'finished'
-        ORDER BY qa.userid, graded_step.timecreated, qa.id, qat.slot, qat.id
+          {users_sql.format(alias="qa")}
+        ORDER BY qa.userid, answered_time, qa.id, qat.slot, qat.id
         """,
-        (course_id,),
+        (course_id, *users_args, course_id, *users_args),
     )
     return cursor.fetchall()
 
@@ -294,7 +321,7 @@ def collect_question_answer_events(
         )
         return []
 
-    db_rows = _read_scored_question_attempts(cursor, course_id)
+    db_rows = _read_scored_question_attempts(cursor, course_id, user_filter)
     eligible = [row for row in db_rows if user_filter is None or row[0] in user_filter]
     mapped_by_learner = defaultdict(list)
     unmapped_count = 0

@@ -7,6 +7,7 @@ connection itself, so it can be exercised with a fake cursor in tests.
 
 import csv
 import json
+import os
 import threading
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -86,10 +87,13 @@ def write_csv(filename, rows, fieldnames):
     directory = output_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / filename
-    with path.open("w", newline="", encoding="utf-8") as f:
+    # Written beside the target, then swapped in: a reader never sees half a file.
+    temporary = path.with_name(f".{path.name}.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
+    os.replace(temporary, path)
     print(f"Wrote {len(rows):,} rows -> {path}")
 
 
@@ -97,7 +101,9 @@ def write_json(filename, payload):
     directory = output_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / filename
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
     print(f"Wrote {path}")
 
 
@@ -128,7 +134,9 @@ def existing_columns(cursor, table_name):
 
 def choose_course(cursor, course_id=None):
     """``(id, fullname, shortname)`` of ``course_id``, else of the first visible course."""
-    if course_id:
+    if course_id not in (None, ""):
+        if int(course_id) <= 1:
+            raise RuntimeError(f"Not a course: {course_id} (id 1 is the site front page)")
         cursor.execute(
             f"SELECT id, fullname, shortname FROM {t('course')} WHERE id = ?",
             (int(course_id),),

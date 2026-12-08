@@ -120,7 +120,8 @@ def test_migration_moves_the_old_layout_and_fixes_model_paths(home, tmp_path):
     assert decision["training_data_dir"] == str(workspace.data)
     course_config = json.loads((workspace.kt / "data_config.json").read_text())
     assert course_config["moodle_kt"] == {"dpath": "pykt", "mapping_dir": "processed", "num_q": 32}
-    assert set(json.loads((configs / "data_config.json").read_text())) == {"english_kt"}
+    # The tracked benchmark config is never written (it is the benchmark's file).
+    assert set(json.loads((configs / "data_config.json").read_text())) == {"english_kt", "moodle_kt"}
     assert (workspace.kt / "processed/question_map.csv").is_file()
     # Running it twice moves nothing and refuses to overwrite.
     assert migration.plan(workspace, project) == []

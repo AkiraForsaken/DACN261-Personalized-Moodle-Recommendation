@@ -76,7 +76,9 @@ def run_collection(cursor, course_id=None, output_dir=None, learners=None):
         print(f"Learner filter: exporting learners {sorted(user_filter)} only")
 
     print("\nCollecting enrolled learner roster...")
-    roster_ids = collect_learner_roster(cursor, course_id, user_filter)
+    roster_ids = collect_learner_roster(
+        cursor, course_id, user_filter, subset=learners is not None
+    )
     # Every other learner table holds the roster's learners only: a learner
     # with answers but no roster row (a suspended enrolment, a site-suspended
     # account) would get no is_simulated label and fall into the wrong
@@ -161,6 +163,12 @@ def collect(course_id=None, site=None, output_dir=None, learners=None):
         course_id, fullname, shortname = run_collection(
             cursor, course_id or COURSE_ID_ENV, output_dir, learners
         )
+        if workspace is None and learners is None:
+            # A full export written to the workspace's own data/ (the engine
+            # service passes it explicitly) still records the course.
+            candidate = CourseWorkspace.of(course_id, site)
+            if Path(output_dir).resolve() == candidate.data.resolve():
+                workspace = candidate
         if workspace is not None:
             workspace.write_course_info(fullname=fullname, shortname=shortname)
 
@@ -201,4 +209,9 @@ def main(argv=None):
         help="comma-separated Moodle user ids: export only these learners (course structure in full)",
     )
     args = parser.parse_args(argv)
+    if args.learners is not None and args.output_dir is None:
+        # A subset written to the workspace would replace its full export.
+        parser.error("--learners needs --output-dir (a folder other than the course's data/)")
+    if args.learners is not None and not args.learners:
+        parser.error("--learners names no learner")
     collect(args.course, args.site, args.output_dir, args.learners)

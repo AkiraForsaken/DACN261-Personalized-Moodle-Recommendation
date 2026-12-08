@@ -25,6 +25,7 @@ folders.
 """
 
 import json
+import re
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -97,8 +98,12 @@ class CourseWorkspace(RunLayout):
         if course_id <= 1:
             raise WorkspaceError(f"Not a Moodle course id: {course_id} (the site is id 1)")
         site = site or os.getenv(SITE_ENV) or DEFAULT_SITE
-        if not site.replace("-", "").replace("_", "").isalnum():
-            raise WorkspaceError(f"A site name may use letters, digits, '-' and '_': {site!r}")
+        # Letters and digits first (a leading "-" would read as a command-line
+        # flag in the subprocesses the engine starts), then also - and _.
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", site):
+            raise WorkspaceError(
+                f"A site name starts with a letter or digit and may use '-' and '_': {site!r}"
+            )
         root = Path(root) if root is not None else default_root()
         return cls(base=root / site / str(course_id), course_id=course_id, site=site)
 
@@ -152,6 +157,8 @@ class CourseWorkspace(RunLayout):
     def refresh_run(self, stamp=None):
         """A fresh per-learner run folder: ``refresh/<UTC stamp>/``."""
         stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(stamp)):
+            raise WorkspaceError(f"Not a refresh stamp: {stamp!r}")
         return RunLayout(self.refresh / stamp)
 
     def describe(self):

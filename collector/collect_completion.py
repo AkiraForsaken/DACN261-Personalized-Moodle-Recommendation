@@ -20,6 +20,49 @@ COMPLETION_OPTIONAL_COLUMNS = [
 ]
 
 
+def _viewed_only_rows(cursor, course_id, rows, catalog_by_cmid, user_filter):
+    """Views recorded in course_modules_viewed before any completion row exists.
+
+    An activity with several completion conditions gets a viewed record on the
+    first view and its completion row only later; those views would otherwise
+    be missing. They are exported as incomplete (state 0) and viewed.
+    """
+    seen = {(r["learner_id"], r["course_module_id"]) for r in rows}
+    cursor.execute(
+        f"""
+        SELECT cmv.userid, cmv.coursemoduleid, MIN(cmv.timecreated)
+        FROM {t('course_modules_viewed')} cmv
+        JOIN {t('course_modules')} cm ON cm.id = cmv.coursemoduleid
+        WHERE cm.course = ? AND cm.deletioninprogress = 0
+        GROUP BY cmv.userid, cmv.coursemoduleid
+        ORDER BY cmv.userid, cmv.coursemoduleid
+        """,
+        (course_id,),
+    )
+    extra = []
+    for learner_id, cmid, viewed_at in cursor.fetchall():
+        if (learner_id, cmid) in seen or (user_filter is not None and learner_id not in user_filter):
+            continue
+        catalog = catalog_by_cmid.get(cmid, {})
+        extra.append(
+            {
+                "learner_id": learner_id,
+                "course_module_id": cmid,
+                "activity_type": catalog.get("activity_type", ""),
+                "activity_name": catalog.get("activity_name", ""),
+                "topic": catalog.get("topic", ""),
+                "sequence": catalog.get("sequence", ""),
+                "completion_state": 0,
+                "completion_state_label": COMPLETION_STATE_LABELS[0],
+                "viewed": 1,
+                "overridden_by": "",
+                "time_modified": unix_to_local(viewed_at),
+                "time_modified_unix": viewed_at or "",
+            }
+        )
+    return extra
+
+
 def collect_course_modules_completion(cursor, course_id, catalog_rows, user_filter):
     """
     Export activity completion states.
@@ -73,7 +116,7 @@ def collect_course_modules_completion(cursor, course_id, catalog_rows, user_filt
         FROM {table} cmc
         JOIN {t('course_modules')} cm ON cm.id = cmc.coursemoduleid
         {viewed_join}
-        WHERE cm.course = ?
+        WHERE cm.course = ? AND cm.deletioninprogress = 0
         ORDER BY cmc.userid, cmc.coursemoduleid
     """
     cursor.execute(query, (course_id,))
@@ -121,6 +164,9 @@ def collect_course_modules_completion(cursor, course_id, catalog_rows, user_filt
                 "time_modified_unix": timemodified or "",
             }
         )
+
+    if viewed_select:
+        rows.extend(_viewed_only_rows(cursor, course_id, rows, catalog_by_cmid, user_filter))
 
     write_csv("course_modules_completion.csv", rows, fieldnames)
 

@@ -56,6 +56,20 @@ def pass_fraction(grade_pass, grade_max):
     return round(min(grade_pass / grade_max, 1.0), 6)
 
 
+def _in_course_order(rows):
+    """Rows in the order a learner sees them: by section, then by the
+    section's own activity list (``course_sections.sequence``), which a
+    teacher's reordering changes; activities missing from it go last by id."""
+
+    def position(row):
+        cmid, section_number, sequence = row[0], row[2], row[-1]
+        order = [int(v) for v in str(sequence or "").split(",") if v.strip().isdigit()]
+        index = order.index(int(cmid)) if int(cmid) in order else len(order)
+        return (int(section_number or 0), index, int(cmid))
+
+    return sorted(rows, key=position)
+
+
 def collect_activity_catalog(cursor, course_id):
     query = f"""
         SELECT
@@ -76,13 +90,16 @@ def collect_activity_catalog(cursor, course_id):
                 WHEN 'forum' THEN f.name
                 WHEN 'assign' THEN a.name
                 WHEN 'url' THEN u.name
+                WHEN 'book' THEN b.name
                 ELSE NULL
             END AS activity_name,
-            cm.visible,
+            -- An activity in a hidden section is hidden from learners too.
+            CASE WHEN cs.visible = 0 THEN 0 ELSE cm.visible END AS visible,
             cm.completion,
             cm.idnumber,
             gi.gradepass,
-            gi.grademax
+            gi.grademax,
+            cs.sequence
         FROM {t('course_modules')} cm
         JOIN {t('modules')} m ON m.id = cm.module
         JOIN {t('course_sections')} cs ON cs.id = cm.section
@@ -100,12 +117,14 @@ def collect_activity_catalog(cursor, course_id):
         LEFT JOIN {t('forum')} f ON m.name = 'forum' AND f.id = cm.instance
         LEFT JOIN {t('assign')} a ON m.name = 'assign' AND a.id = cm.instance
         LEFT JOIN {t('url')} u ON m.name = 'url' AND u.id = cm.instance
+        LEFT JOIN {t('book')} b ON m.name = 'book' AND b.id = cm.instance
         WHERE cm.course = ?
+          AND cm.deletioninprogress = 0
         ORDER BY cs.section, cm.id
     """
     cursor.execute(query, (course_id,))
     rows = []
-    for i, row in enumerate(cursor.fetchall(), 1):
+    for i, row in enumerate(_in_course_order(cursor.fetchall()), 1):
         (
             cmid,
             section_id,
@@ -119,6 +138,7 @@ def collect_activity_catalog(cursor, course_id):
             idnumber,
             grade_pass,
             grade_max,
+            _sequence,
         ) = row
         rows.append(
             {
