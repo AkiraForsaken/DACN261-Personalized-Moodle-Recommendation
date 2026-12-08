@@ -177,6 +177,9 @@ def build_engagement(
             on="course_module_id",
             how="inner",
         )
+        # One row per learner and activity (a duplicate completion row would
+        # count an activity twice and push the rate above 1).
+        tracked = tracked.drop_duplicates(["learner_id", "course_module_id"], keep="last")
         if not tracked.empty:
             tracked["_complete"] = pd.to_numeric(
                 tracked["completion_state"], errors="coerce"
@@ -241,6 +244,8 @@ def build_engagement(
                 (cutoff - pd.Timestamp(last_active)).total_seconds() / 86400,
             )
         has_events = learner_id in event_counts
+        # Activity seen only through completion records still counts as data.
+        has_data = has_events or learner_completion is not None
         rows.append(
             {
                 "learner_id": learner_id,
@@ -263,8 +268,8 @@ def build_engagement(
                 "observation_end": event.get("observation_end"),
                 "engagement_status": (
                     "available"
-                    if has_events and completion_tracking_available
-                    else "partial" if has_events else "unavailable"
+                    if has_data and completion_tracking_available
+                    else "partial" if has_data else "unavailable"
                 ),
                 "generated_at": generated_at,
             }

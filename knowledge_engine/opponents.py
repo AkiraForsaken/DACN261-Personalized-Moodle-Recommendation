@@ -144,9 +144,15 @@ def crossfit_logistic(train_rows, test_rows, item_kc, num_q, num_c, folds=5, see
         X, y = feature_table(held, train_statistics(rest, item_kc, num_q, num_c))
         X_parts.append(X)
         y_parts.append(y)
-    X_train, y_train = np.vstack(X_parts), np.concatenate(y_parts)
-    model = LogisticRegression(C=1.0, max_iter=1000).fit(X_train, y_train)
     X_test, _ = feature_table(test_rows, train_statistics(train_rows, item_kc, num_q, num_c))
+    y_train = np.concatenate(y_parts) if y_parts else np.array([])
+    if len(np.unique(y_train)) < 2:
+        # Fewer than two learners, or one outcome only: nothing to fit. The
+        # baseline predicts the training rate (0.5 without targets), so it
+        # still takes part in the gate, at AUC 0.5.
+        rate = float(y_train.mean()) if len(y_train) else 0.5
+        return np.full(len(X_test), rate), None
+    model = LogisticRegression(C=1.0, max_iter=1000).fit(np.vstack(X_parts), y_train)
     return model.predict_proba(X_test)[:, 1], model
 
 
@@ -200,6 +206,8 @@ def paired_auc_intervals(y, learners, predictors, pairs, reps=1000, seed=2026120
 
     y = np.asarray(y)
     learners = np.asarray(learners)
+    if len(np.unique(y)) < 2:
+        raise ValueError("the test targets hold one outcome only: AUC is undefined")
     index_of = pd.Series(np.arange(len(y))).groupby(learners).apply(np.array).to_dict()
     unique = np.array(list(index_of))
     rng = np.random.default_rng(seed)
@@ -213,22 +221,30 @@ def paired_auc_intervals(y, learners, predictors, pairs, reps=1000, seed=2026120
         for name, p in predictors.items():
             boot[name].append(roc_auc_score(y[idx], np.asarray(p)[idx]))
     boot = {name: np.array(values) for name, values in boot.items()}
+    valid = len(next(iter(boot.values()))) if boot else 0
+
+    def interval(values):
+        # No resample with both outcomes (very few learners): no interval.
+        if len(values) == 0:
+            return None
+        return [round(float(np.percentile(values, 2.5)), 4),
+                round(float(np.percentile(values, 97.5)), 4)]
+
     result = {
         "auc": {k: round(v, 4) for k, v in point.items()},
-        "auc_ci_95": {
-            k: [round(float(np.percentile(v, 2.5)), 4), round(float(np.percentile(v, 97.5)), 4)]
-            for k, v in boot.items()
-        },
+        # Unrounded, for decisions (a rounded tie is not a tie).
+        "auc_exact": dict(point),
+        "auc_ci_95": {k: interval(v) for k, v in boot.items()},
         "differences": {},
         "bootstrap": {"unit": "held-out learner", "reps": reps, "seed": seed,
+                      "valid_resamples": int(valid),
                       "learners": int(len(unique)), "targets": int(len(y))},
     }
     for a, b in pairs:
         diff = boot[a] - boot[b]
         result["differences"][f"{a} - {b}"] = {
             "difference": round(point[a] - point[b], 4),
-            "ci_95": [round(float(np.percentile(diff, 2.5)), 4),
-                      round(float(np.percentile(diff, 97.5)), 4)],
+            "ci_95": interval(diff),
         }
     return result
 

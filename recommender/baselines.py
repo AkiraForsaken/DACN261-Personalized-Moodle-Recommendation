@@ -36,7 +36,26 @@ from .rules import Candidate
 
 
 def _open(learner, course):
-    return [a for a in course.activities if not learner.is_done(a.module_id)]
+    """Activities the learner has not done and can open in Moodle.
+
+    A unit whose placement quiz the learner has not taken is locked apart
+    from that quiz (Moodle's access restriction), so only the quiz is open.
+    """
+    locked = {
+        section
+        for section, placement in course.placement_of_section.items()
+        if not _attempted(learner, placement)
+    }
+    return [
+        a for a in course.activities
+        if not learner.is_done(a.module_id)
+        and (a.section not in locked or a.module_id == course.placement_of_section[a.section])
+    ]
+
+
+def _attempted(learner, module_id):
+    state = learner.activity(module_id)
+    return state is not None and bool(state.attempt_count)
 
 
 def course_order(learner, course, top_n, **_):
@@ -164,31 +183,29 @@ def content_based(learner, course, top_n, **_):
 
 # ------------------------------------------------- item-based collaborative
 def item_similarities(learners):
-    """Item-item cosine similarity on the binary learner x activity matrix.
+    """Co-occurrence counts of the binary learner x activity matrix.
 
     An activity counts as touched when the learner has any record on it
     (viewed, attempted or completed). Computed separately per learner
     population, so real and simulated learners never inform each other.
-    Returns ``{population: {module_id: {other_module_id: similarity}}}``.
+    Returns ``{population: {"together": {i: {j: learners}}, "popularity":
+    {i: learners}}}``; ``item_cf`` turns them into cosine similarities with
+    the scored learner's own basket left out.
     """
     by_population = defaultdict(list)
     for learner in learners.values():
         by_population[learner.population].append(set(learner.activities))
     result = {}
     for population, baskets in by_population.items():
-        counts, pairs = Counter(), Counter()
+        counts, together = Counter(), defaultdict(Counter)
         for basket in baskets:
             items = sorted(basket)
             counts.update(items)
             for i, first in enumerate(items):
                 for second in items[i + 1 :]:
-                    pairs[(first, second)] += 1
-        similar = defaultdict(dict)
-        for (first, second), together in pairs.items():
-            value = together / math.sqrt(counts[first] * counts[second])
-            similar[first][second] = value
-            similar[second][first] = value
-        result[population] = {"similar": dict(similar), "popularity": counts}
+                    together[first][second] += 1
+                    together[second][first] += 1
+        result[population] = {"together": dict(together), "popularity": counts}
     return result
 
 
@@ -196,18 +213,33 @@ def item_cf(learner, course, top_n, similarities=None, **_):
     """Open activities co-touched with this learner's activities by peers.
 
     Score of an open activity j: the sum over the learner's touched
-    activities i of sim(i, j), within the learner's own population. A learner
-    who has touched nothing gets the population's most-touched activities.
+    activities i of the cosine similarity of i and j among the *other*
+    learners of the same population (leave-one-out: the learner's own basket
+    would otherwise link every touched-but-open activity, such as a failed
+    quiz, to the rest of it). A learner whose activities no peer shares with
+    an open activity gets the population's most-touched open activities.
     """
-    model = (similarities or {}).get(learner.population) or {"similar": {}, "popularity": {}}
+    model = (similarities or {}).get(learner.population) or {"together": {}, "popularity": {}}
     touched = set(learner.activities)
+    counts = model["popularity"]
+    open_ids = {a.module_id for a in _open(learner, course)}
+
+    def peers(module_id):
+        # Learners other than this one who touched the activity.
+        return counts.get(module_id, 0) - (module_id in touched)
+
     scores = Counter()
     for module_id in touched:
-        for other, value in model["similar"].get(module_id, {}).items():
-            scores[other] += value
+        for other, both in model["together"].get(module_id, {}).items():
+            if other not in open_ids:
+                continue
+            shared = both - (other in touched)
+            denominator = peers(module_id) * peers(other)
+            if shared > 0 and denominator > 0:
+                scores[other] += shared / math.sqrt(denominator)
     fallback = not scores
     if fallback:
-        scores = Counter(model["popularity"])
+        scores = Counter({m: peers(m) for m in open_ids if peers(m) > 0})
     ranked = sorted(
         _open(learner, course), key=lambda a: (-scores.get(a.module_id, 0), a.sequence)
     )

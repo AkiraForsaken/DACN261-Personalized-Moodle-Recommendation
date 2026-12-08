@@ -564,3 +564,36 @@ def test_an_unready_run_on_real_learners_keeps_the_trained_record_and_reports_no
     simulated = phase.train(data_dir, tmp_path / "sim.json", tmp_path / "kt",
                             population=config.SIMULATED_POPULATION)
     assert simulated["oracle_auc_all_answers"] == 0.8
+
+
+def test_a_retrain_starts_without_the_previous_checkpoints(tmp_path):
+    from knowledge_engine.phase import _clear_previous_training
+
+    artifacts = tmp_path / "kt" / "artifacts"
+    for stale in ("akt/seed43", "evaluation/predictions"):
+        (artifacts / stale).mkdir(parents=True)
+        (artifacts / stale / "x.txt").write_text("old")
+    (artifacts / "bkt_fitted.json").write_text("{}")
+    _clear_previous_training(tmp_path / "kt")
+    assert not (artifacts / "akt").exists()
+    assert not (artifacts / "evaluation" / "predictions").exists()
+    assert (artifacts / "bkt_fitted.json").exists()
+
+
+def test_a_kc_no_training_learner_answered_is_found_before_promotion(tmp_path):
+    """The deep model cannot score such a KC, so the gate must not promote it."""
+    import pandas as pd
+
+    from knowledge_engine.phase import kcs_without_training_answers
+
+    (tmp_path / "pykt").mkdir()
+    (tmp_path / "processed").mkdir()
+    pd.DataFrame({"fold": [0, 1], "questions": ["0,1,-1", "2,-1,-1"]}).to_csv(
+        tmp_path / "pykt" / "train_valid.csv", index=False)
+    pd.DataFrame({"item_id": ["q0", "q1", "q2"], "questions": [0, 1, 2], "kc_id": ["A", "A", "B"]}).to_csv(
+        tmp_path / "processed" / "question_map.csv", index=False)
+    pd.DataFrame({"kc_id": ["A", "B"]}).to_csv(tmp_path / "processed" / "concept_map.csv", index=False)
+    data_config = {"dpath": str(tmp_path / "pykt"), "train_valid_file": "train_valid.csv",
+                   "mapping_dir": str(tmp_path / "processed")}
+    # Question 2 (KC B) is answered only by a validation learner (fold 1).
+    assert kcs_without_training_answers(data_config) == ["B"]

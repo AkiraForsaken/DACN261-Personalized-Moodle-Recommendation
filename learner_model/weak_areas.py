@@ -92,6 +92,11 @@ def _classify(attempts, observed, predicted, is_shared_prior=False):
     )
 
 
+def _count(value):
+    """A count from a CSV cell: 0 where missing (None or NaN)."""
+    return 0 if value is None or pd.isna(value) else int(value)
+
+
 def identify_weak_areas(
     states, generated_at, mapping_version=UNVERSIONED_MAPPING, kc_names=None
 ):
@@ -109,8 +114,8 @@ def identify_weak_areas(
         else pd.Series(dtype=float)
     )
     for state in states.itertuples(index=False):
-        attempts = int(getattr(state, "attempt_count", 0) or 0)
-        evidence = int(getattr(state, "evidence_count", 0) or 0)
+        attempts = _count(getattr(state, "attempt_count", 0))
+        evidence = _count(getattr(state, "evidence_count", 0))
         observed = getattr(state, "observed_accuracy", None)
         predicted = getattr(state, "predicted_correctness", None)
         observed = None if observed is None or pd.isna(observed) else float(observed)

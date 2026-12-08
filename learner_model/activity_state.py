@@ -339,6 +339,12 @@ def build_quiz_attempt_history(quizzes, activities):
     history["course_module_id"] = history["course_module_id"].astype("int64")
     history["attempt"] = history["attempt"].astype("Int64")
     history = history.sort_values(["learner_id", "finished", "course_module_id"], kind="mergesort")
+    # An export without attempt numbers: number each learner's attempts on a
+    # quiz 1, 2, ... in time order (the keys of this table must stay unique).
+    missing = history["attempt"].isna()
+    if missing.any():
+        numbered = history.groupby(["learner_id", "course_module_id"]).cumcount() + 1
+        history.loc[missing, "attempt"] = numbered[missing].astype("Int64")
     history["finished_at"] = history["finished"].map(_iso)
     passed = history["normalized_score"] + _SCORE_TOLERANCE >= history["pass_fraction"]
     # Unknown when the quiz has no pass mark or the attempt is not graded yet.

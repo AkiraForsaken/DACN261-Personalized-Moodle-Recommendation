@@ -38,6 +38,9 @@ STRUCTURE_FILES = {
     "activity_catalog": "activity_catalog.csv",
     "kc_activity_map": "kc_activity_map.csv",
 }
+# Collector files read here that must be the ones the profiles were built
+# from: the structure, and the view history read by ``_attach_history``.
+VERIFIED_FILES = {**STRUCTURE_FILES, "learning_events": "learning_events.csv"}
 DONE_STATUSES = ("completed", "passed")
 CONTENT_VIEW = "content_view"
 
@@ -169,10 +172,15 @@ def _value(number):
     return None if number is None or pd.isna(number) else float(number)
 
 
+def _count(number):
+    """A count from a CSV cell: 0 where missing (None or NaN)."""
+    return 0 if number is None or pd.isna(number) else int(number)
+
+
 def _check_same_export(manifest, data_dir):
     """The profiles and the course structure must come from one collector export."""
     recorded = manifest.get("inputs", {})
-    for name, filename in STRUCTURE_FILES.items():
+    for name, filename in VERIFIED_FILES.items():
         path = Path(data_dir) / filename
         if name not in recorded or not path.is_file():
             continue
@@ -205,7 +213,8 @@ def _attach_history(learners, quiz_attempts, data_dir, as_of):
             passed_flag=pd.to_numeric(quiz_attempts["passed"], errors="coerce").fillna(0).astype(int),
             cmid=pd.to_numeric(quiz_attempts["course_module_id"], errors="coerce"),
         ).dropna(subset=["finished", "cmid"])
-        for (learner_id, cmid), rows in frame.sort_values("finished").groupby(
+        order = ["finished", "attempt"] if "attempt" in frame.columns else ["finished"]
+        for (learner_id, cmid), rows in frame.sort_values(order, kind="mergesort").groupby(
             ["learner_id", "cmid"], sort=False
         ):
             state = learners.get(str(learner_id), None)
@@ -257,20 +266,22 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
     weak_areas = _read(profile_dir / "weak_areas.csv", dtype={**text, "entity_id": "string"})
     activity_state = _read(profile_dir / "learner_activity_state.csv", dtype=text)
     quiz_attempts = _read(profile_dir / "learner_quiz_attempts.csv", dtype=text)
-    placement = _read(profile_dir / "learner_placement.csv", dtype=text)
+    placement = _read(profile_dir / "learner_placement.csv", dtype={**text, "kc_id": "string"})
     if profiles.empty:
         raise ValueError(f"{profile_dir / 'learner_profile.csv'} holds no learner")
 
-    kc_names = (
-        dict(zip(kc_states["kc_id"].astype(str), kc_states["kc_name"].astype(str)))
-        if {"kc_id", "kc_name"} <= set(kc_states.columns)
-        else {}
-    )
-    kc_dimension = (
-        dict(zip(kc_states["kc_id"].astype(str), kc_states["kc_dimension"].astype(str)))
-        if {"kc_id", "kc_dimension"} <= set(kc_states.columns)
-        else {}
-    )
+    # KC names and dimensions: the course's KC catalogue, completed by the
+    # knowledge states (a build without knowledge states still has names,
+    # prerequisites and content similarity).
+    catalog_kcs = _read(data_dir / "kc_catalog.csv", dtype={"kc_id": "string"})
+    kc_names, kc_dimension = {}, {}
+    for frame in (catalog_kcs, kc_states):
+        if {"kc_id", "kc_name"} <= set(frame.columns):
+            kc_names.update(dict(zip(frame["kc_id"].astype(str), frame["kc_name"].astype(str))))
+        if {"kc_id", "kc_dimension"} <= set(frame.columns):
+            kc_dimension.update(
+                dict(zip(frame["kc_id"].astype(str), frame["kc_dimension"].astype(str)))
+            )
     course = build_course_graph(
         pd.read_csv(catalog_path),
         _read(data_dir / STRUCTURE_FILES["kc_activity_map"], dtype={"kc_id": "string"}),
@@ -300,7 +311,7 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
                 status=str(row.status),
                 last_viewed=_value(row.viewed_seconds),
                 last_attempt=_value(row.attempt_seconds),
-                attempt_count=int(row.attempt_count or 0),
+                attempt_count=_count(row.attempt_count),
                 best_score=_value(row.best_score),
                 pass_fraction=_value(row.pass_fraction),
             )
@@ -308,13 +319,18 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
     _attach_history(learners, quiz_attempts, data_dir, manifest.get("as_of"))
 
     if not placement.empty:
+        # Two placements testing one KC: the later one counts.
+        if "finished_at_unix" in placement.columns:
+            placement = placement.assign(
+                _t=pd.to_numeric(placement["finished_at_unix"], errors="coerce")
+            ).sort_values("_t", kind="mergesort", na_position="first")
         for row in placement.itertuples(index=False):
             learner = learners.get(str(row.learner_id))
             if learner is None:
                 continue
             learner.placement[str(row.kc_id)] = {
-                "answered": int(row.answered),
-                "correct": int(row.correct),
+                "answered": _count(row.answered),
+                "correct": _count(row.correct),
                 "level": str(row.placement_level),
                 "placement_module_id": int(row.placement_module_id),
             }
@@ -342,7 +358,7 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
                 continue
             kc_id = str(row.kc_id)
             learner.kcs[kc_id] = KCState(
-                attempts=int(row.attempt_count or 0),
+                attempts=_count(row.attempt_count),
                 observed_accuracy=_value(row.observed_accuracy),
                 predicted_correctness=_value(row.predicted_correctness),
                 last_attempt=_value(row.attempt_seconds),

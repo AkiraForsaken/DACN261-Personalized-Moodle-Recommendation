@@ -285,17 +285,32 @@ def absence_candidate(learner, course, now):
     days = (float(now) - float(last)) / 86_400
     if days < config.ABSENCE_DAYS:
         return None
-    answered = [
-        (state.last_attempt, kc_id, state)
-        for kc_id, state in learner.kcs.items()
-        if state.attempts and state.last_attempt is not None
-    ]
+    stuck = stuck_quizzes(learner, course)
+    answered = []
+    for kc_id, state in learner.kcs.items():
+        if not state.attempts or state.last_attempt is None:
+            continue
+        quiz = course.practice_of_kc.get(kc_id) or course.quiz_of_kc.get(kc_id)
+        # Not a quiz the learner is stuck on or has just failed (remediation
+        # handles those), and not a KC the learner placed out of.
+        if quiz is None or quiz in stuck or placed_out(learner, course, kc_id):
+            continue
+        quiz_state = learner.activity(quiz)
+        if quiz_state is not None and quiz_state.status == STATUS_FAILED:
+            continue
+        answered.append((state, kc_id, quiz))
     if not answered:
         return None
-    _, kc_id, state = max(answered)
-    quiz = course.practice_of_kc.get(kc_id) or course.quiz_of_kc.get(kc_id)
-    if quiz is None:
-        return None
+    # The most recent KC; a tie (one quiz answered on several KCs) goes to
+    # the least accurate, then to the earliest in the course.
+    state, kc_id, quiz = min(
+        answered,
+        key=lambda row: (
+            -float(row[0].last_attempt),
+            row[0].observed_accuracy if row[0].observed_accuracy is not None else 1.0,
+            _sequence(course, row[2]),
+        ),
+    )
     return Candidate(
         module_id=quiz,
         reason_code=schemas.REFRESH_AFTER_ABSENCE,
@@ -410,7 +425,11 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
         for kc_id, state in weak:
             covered.add(kc_id)
             lesson = course.lesson_of_kc.get(kc_id)
-            if lesson is None or _read_since(learner, lesson, quiz.last_attempt):
+            # Without an attempt time, a view cannot be placed after the
+            # failure, so the lesson is still offered.
+            if lesson is None or (
+                quiz.last_attempt is not None and _read_since(learner, lesson, quiz.last_attempt)
+            ):
                 continue
             pending.append(
                 Candidate(
@@ -726,8 +745,18 @@ def forward_candidates(learner, course, max_prepare):
     return candidates
 
 
+# Items that move the learner on; the stuck note lands on the first of them.
+_FORWARD_CODES = (
+    schemas.CONTINUE_COURSE,
+    schemas.START_COURSE,
+    schemas.TAKE_PLACEMENT,
+    schemas.SKIP_TO_CHECK,
+    schemas.PREPARE_PREDICTED_DIFFICULTY,
+)
+
+
 def mark_stuck(chosen, learner, course):
-    """Say on the first "continue" item of a ranked list why the list moves on.
+    """Say on the first forward item of a ranked list why the list moves on.
 
     Applied after ranking, so the note lands on an item that is really in the
     list (an activity that is also a remediation item keeps that reason).
@@ -740,7 +769,7 @@ def mark_stuck(chosen, learner, course):
     first = next(
         (
             c for c in chosen
-            if c.reason_code == schemas.CONTINUE_COURSE and c.trigger_module_id is None
+            if c.reason_code in _FORWARD_CODES and c.trigger_module_id is None
         ),
         None,
     )
@@ -749,6 +778,7 @@ def mark_stuck(chosen, learner, course):
             **first.evidence,
             "stuck_quiz_module_id": quiz_module,
             "stuck_failed_attempts": stuck[quiz_module],
+            "stuck_no_gain": stuck[quiz_module] < config.MAX_FAILED_CHECK_ATTEMPTS,
         }
     return chosen
 
@@ -784,6 +814,9 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
             and failed_streak(learner, quiz_module) + 1 >= config.MAX_FAILED_CHECK_ATTEMPTS
         )
         base = {"quiz_module_id": quiz_module, "contingent": True}
+        if at_cap_next:
+            # The branch's texts then say to move on after it, not to retry.
+            base["retry_cap_next"] = True
         lessons = []
         if failed_now:
             # Failing it again: the weakest KC, the earlier units, the rest.

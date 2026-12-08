@@ -141,3 +141,23 @@ def test_a_real_learner_alone_is_measured_against_the_build_time_not_their_own_l
     simulated = replace(learner, population="simulated")
     cohort = replace(_inputs(simulated), generated_at=inputs.generated_at)
     assert reference_time(cohort, "simulated") == simulated.last_active
+
+
+def test_absence_skips_a_kc_whose_quiz_was_just_failed():
+    learner, now = _away(config.ABSENCE_DAYS + 3)
+    # KC-C (the latest) belongs to quiz 2, failed: remediation handles it, so
+    # the refresh goes to the previous KC instead of repeating the failed quiz.
+    learner.activities[QUIZ_2] = ActivityState(
+        "failed", last_attempt=100 * DAY, attempt_count=1, attempts=((100 * DAY, False),),
+        best_score=0.2, pass_fraction=0.7, scores=(0.2,),
+    )
+    refresh = absence_candidate(learner, _course(), now)
+    assert refresh is not None and refresh.kc_id == "KC-A" and refresh.module_id == QUIZ_1
+
+
+def test_absence_breaks_a_tie_by_the_least_accurate_kc():
+    learner, now = _away(config.ABSENCE_DAYS + 3)
+    same = learner.kcs["KC-C"].last_attempt
+    learner.kcs["KC-A"] = KCState(attempts=4, observed_accuracy=0.25, last_attempt=same)
+    learner.kcs["KC-C"] = KCState(attempts=4, observed_accuracy=0.75, last_attempt=same)
+    assert absence_candidate(learner, _course(), now).kc_id == "KC-A"

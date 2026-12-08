@@ -383,15 +383,31 @@ def test_item_cf_uses_co_touched_activities_of_the_same_population_only():
     inputs = _inputs(me, peer, peer2, other)
     context = {"similarities": baselines.item_similarities(inputs.learners)}
 
-    # sim(A, C) = 2/sqrt(3*2) = 0.816 > sim(A, Q2) = 1/sqrt(3) = 0.577
+    # Among the other learners (leave-one-out): sim(A, C) = 2/sqrt(2*2) = 1.0
+    # > sim(A, Q2) = 1/sqrt(2*1) = 0.707.
     mine = recommend(me, inputs, "item_cf", 2, context)
     assert [c.module_id for c in mine] == [LESSON_C, QUIZ_2]
-    assert mine[0].evidence == {"score": 0.8165, "fallback": None}
+    assert mine[0].evidence == {"score": 1.0, "fallback": None}
     # The simulated learner sees no real learner's co-occurrences: popularity
     # within its own population is all it gets.
     theirs = recommend(other, inputs, "item_cf", 2, context)
-    assert theirs[0].module_id == LESSON_A
     assert theirs[0].evidence["fallback"] == "popularity"
+    assert LESSON_C not in [c.module_id for c in theirs]
+
+
+def test_item_cf_leaves_the_learners_own_basket_out():
+    viewed = lambda: ActivityState("viewed", last_viewed=1)  # noqa: E731
+    failed = ActivityState("failed", last_attempt=2, attempt_count=1, attempts=((2, False),))
+    # Only this learner ever touched lesson A together with quiz 2 (failed,
+    # so still open): their own basket must not make quiz 2 look related.
+    me = _learner("7", activities={LESSON_A: viewed(), QUIZ_2: failed})
+    peer = _learner("8", activities={LESSON_A: viewed(), LESSON_C: viewed()})
+    inputs = _inputs(me, peer)
+    context = {"similarities": baselines.item_similarities(inputs.learners)}
+    mine = recommend(me, inputs, "item_cf", 5, context)
+    scores = {c.module_id: c.evidence["score"] for c in mine}
+    assert scores.get(QUIZ_2, 0) == 0 and scores[LESSON_C] == 1.0
+    assert mine[0].module_id == LESSON_C and mine[0].evidence["fallback"] is None
 
 
 def test_popularity_counts_only_the_learners_own_population():

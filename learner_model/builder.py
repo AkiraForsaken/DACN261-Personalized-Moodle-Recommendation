@@ -141,6 +141,19 @@ def _load_collector_frames(data_dir):
     return activities, events, quizzes, completions, roster
 
 
+def _completion_tracking_configured(activities, completions):
+    """Does the course track completion? Read from the course settings.
+
+    The activity catalogue is always exported whole, so the answer is the same
+    for a full build, a one-learner refresh and every ``as_of`` cutoff (the
+    completion rows are not: a learner, or an early cutoff, may have none
+    yet). Without that column, whether any completion row exists at all.
+    """
+    if activities is not None and "completion_tracking" in activities.columns:
+        return bool(pd.to_numeric(activities["completion_tracking"], errors="coerce").gt(0).any())
+    return completions is not None and not completions.empty
+
+
 def _active_roster_ids(roster, cutoff_unix):
     """Learners enrolled at the cutoff, including those with no activity yet."""
     if roster.empty:
@@ -366,6 +379,8 @@ def validate_outputs(outputs, as_of):
         "learner_engagement",
         "learner_history",
         "learner_activity_state",
+        "learner_quiz_attempts",
+        "learner_placement",
         "weak_areas",
     ):
         frame = outputs[name]
@@ -589,6 +604,11 @@ def build_complete_learner_model(
         if "mapping_version" in states
         else []
     )
+    if len(state_versions) > 1:
+        raise ValueError(
+            f"Knowledge states mix mapping versions {sorted(map(str, state_versions))}; "
+            "re-run `python -m knowledge_engine estimate` so every state uses one mapping."
+        )
     mapping_version = (
         str(state_versions[0])
         if len(state_versions) == 1
@@ -603,6 +623,7 @@ def build_complete_learner_model(
         zip(kc_catalog["kc_id"].astype(str), kc_catalog["kc_name"].astype(str))
     )
     if not states.empty:
+        states = states.drop(columns=["kc_name"], errors="ignore")
         states.insert(
             states.columns.get_loc("kc_id") + 1,
             "kc_name",
@@ -613,13 +634,19 @@ def build_complete_learner_model(
     weak_areas = identify_weak_areas(states, generated_at, mapping_version, kc_names)
 
     # ---- behavior, engagement, history (from the collector exports)
-    completion_tracking_available = not completions.empty
+    completion_tracking_available = _completion_tracking_configured(activities, completions)
     # Apply one collector cutoff to every time-dependent component. The
     # collector pipeline's established strict-before-T policy is preserved.
     events_snapshot, quizzes_snapshot, completions_snapshot, cutoff = truncate_frames(
         events, quizzes, completions, as_of_unix
     )
-    learner_ids = _active_roster_ids(roster, as_of_unix)
+    # Enrolled at the cutoff, else at the build time (not the wall clock: a
+    # build pinned with --generated-at must give the same learners later).
+    build_time = pd.Timestamp(generated_at)
+    build_time = build_time.tz_localize("UTC") if build_time.tzinfo is None else build_time
+    learner_ids = _active_roster_ids(
+        roster, as_of_unix if as_of_unix is not None else int(build_time.timestamp())
+    )
     for frame in (events_snapshot, quizzes_snapshot, completions_snapshot):
         if frame is not None and not frame.empty and "learner_id" in frame.columns:
             learner_ids.update(frame["learner_id"].dropna().astype(str))

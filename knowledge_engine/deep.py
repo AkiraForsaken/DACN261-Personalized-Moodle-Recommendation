@@ -34,8 +34,14 @@ def estimate_states(
     mapping_version=None,
     source_population=config.MOODLE_POPULATION,
     device=None,
+    learner_ids=None,
 ):
-    """Run the course's selected checkpoint (in ``kt_dir``) over every roster learner and KC."""
+    """Run the course's selected checkpoint (in ``kt_dir``) over the learners' KCs.
+
+    ``learner_ids``: the learners to score (those of the current export whose
+    population the model was promoted for); None scores the model's split
+    learners and the active roster.
+    """
     from knowledge_tracing.export_states import export_states
     from knowledge_tracing.kt_common import use_course_kt_dir
 
@@ -49,5 +55,6 @@ def estimate_states(
             learner_roster_path=roster if roster.is_file() else None,
             as_of=as_of,
             device=device,
+            learner_ids=learner_ids,
         )
     return to_contract(deep_states, mapping_version, source_population)

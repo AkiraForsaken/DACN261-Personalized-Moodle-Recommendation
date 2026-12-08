@@ -255,4 +255,4 @@ Results on simulated learners describe the simulator, not real learners.
 | `reasons.py` | learner-facing sentences |
 | `baselines.py` | comparison policies |
 | `generate.py` | orchestration, CSV and manifest |
-| `evaluate.py` | offline replay and metrics |
+| `experiments/replay/evaluate.py` | offline replay and metrics (outside the package: nothing in it runs when Moodle asks for a list) |

@@ -131,6 +131,11 @@ def _text(value):
     return "" if value is None or pd.isna(value) else str(value)
 
 
+def _section(value):
+    """Section number from a CSV cell: 0 where missing (None or NaN)."""
+    return 0 if value is None or pd.isna(value) else int(value)
+
+
 def build_course_graph(activity_catalog, kc_activity_map, kc_names=None, kc_dimension=None):
     """Turn the two collector exports into a ``CourseGraph``."""
     catalog = activity_catalog.copy()
@@ -153,7 +158,7 @@ def build_course_graph(activity_catalog, kc_activity_map, kc_names=None, kc_dime
             activity_type=str(row.activity_type),
             name=_text(getattr(row, "activity_name", "")),
             topic=_text(getattr(row, "topic", "")),
-            section=int(getattr(row, "section_number", 0) or 0),
+            section=_section(getattr(row, "section_number", 0)),
             sequence=int(row.sequence),
         )
         for row in catalog.itertuples(index=False)

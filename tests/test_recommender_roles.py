@@ -410,3 +410,31 @@ def test_the_challenge_never_takes_the_reserved_next_in_course_slot_from_a_prepa
     assert forward[0].reason_code == schemas.PREPARE_PREDICTED_DIFFICULTY
     assert forward[1].reason_code == schemas.CONTINUE_COURSE
     assert forward[2].module_id == CHALLENGE_A
+
+
+def test_a_branch_that_reaches_the_cap_does_not_promise_a_retry():
+    learner = _learner(activities={CHECK_C: _failed(100, 200)}, kcs=WEAK_C)
+    course = _course()
+    branch = [c for c in contingency_candidates(learner, course, 0.6) if c.trigger_module_id == CHECK_C]
+    texts = [reason_text(c, course) for c in branch]
+    assert texts and all("before you retry" not in t for t in texts)
+    assert all(
+        "come back to “Check: C” later" in reason_text(c, course) for c in branch
+        if c.reason_code in (schemas.REVISE_BEFORE_RETRY, schemas.PRACTICE_BEFORE_RETRY)
+    )
+    # Below that, the branch still says "before you retry".
+    once = _learner(activities={CHECK_C: _failed(100)}, kcs=WEAK_C)
+    first = next(c for c in contingency_candidates(once, course, 0.6) if c.trigger_module_id == CHECK_C)
+    assert "before you retry" in reason_text(first, course)
+
+
+def test_the_stuck_note_lands_on_a_placement_or_skip_item_too():
+    from recommender.rules import Candidate, mark_stuck
+
+    learner = _learner(activities={CHECK_C: _failed(100, 200, 300)}, kcs=WEAK_C)
+    course = _course()
+    chosen = [Candidate(CHECKIN_2, schemas.TAKE_PLACEMENT)]
+    mark_stuck(chosen, learner, course)
+    assert chosen[0].evidence["stuck_quiz_module_id"] == CHECK_C
+    assert chosen[0].evidence["stuck_no_gain"] is False
+    assert reason_text(chosen[0], course).startswith("Move on for now; you can come back to “Check: C” later.")
