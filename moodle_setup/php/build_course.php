@@ -42,6 +42,11 @@ if (empty($CFG->enablecompletion)) {
     cli_error('Completion tracking is switched off for the whole site. Turn on "Enable completion '
         . 'tracking" in Site administration > Advanced features, then run this again.');
 }
+if (empty($CFG->enableavailability)) {
+    cli_error('Restricted access is switched off for the whole site, so the placement quizzes could not '
+        . 'gate their units. Turn on "Enable restricted access" in Site administration > Advanced '
+        . 'features, then run this again.');
+}
 if (!\core_tag_tag::is_enabled('core_question', 'question')) {
     cli_error('Tags are switched off for questions. Turn on "Enable tags" in Site administration > '
         . 'Advanced features (and the question tag area), then run this again.');
@@ -149,6 +154,10 @@ function setup_kc_competencies(array $spec): array {
                 $existing->set('shortname', $shortname);
                 $existing->set('description', $description);
                 $existing->update();
+            }
+            if ((int) $existing->get('parentid') !== $parentid) {
+                // A rebuild that moved the competency in the tree (paths are kept by the API).
+                \core_competency\api::set_parent_competency((int) $existing->get('id'), $parentid);
             }
             return (int) $existing->get('id');
         }
