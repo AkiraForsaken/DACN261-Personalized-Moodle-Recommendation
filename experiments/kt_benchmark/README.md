@@ -27,7 +27,8 @@ Models: DKT, SAKT, AKT, DKVMN, SAINT (pyKT 0.0.38, seeds 42–44), against BKT
 
 This folder holds the code they call (`eda.py`, `analysis.py`, `kt_results.py`,
 `report_utils.py` and the scripts below). The notebooks are edited directly;
-their figures and LaTeX tables go to `data/benchmarks/report/`.
+their figures and LaTeX tables go to `data/benchmarks/report/`. The executed
+notebooks, with their saved outputs, are the record of the benchmark results.
 
 ## Run
 
@@ -39,7 +40,7 @@ DATASET=english_bench experiments/kt_benchmark/run_benchmark.sh      # the synth
 
 # Colab instead of a local machine (see ../COLAB.md)
 .venv-kt/bin/python experiments/make_colab_bundle.py kt_benchmark   # -> data/colab/kt_benchmark.zip
-#   upload to Drive as MyDrive/DACN261/kt_benchmark.zip, open a notebook with its Colab badge
+#   upload to Drive as MyDrive/DACN261/kt_benchmark.zip, open the notebook in Colab (File > Open notebook > GitHub)
 
 # Fairness checks, then the tables
 .venv-kt/bin/python experiments/kt_benchmark/fairness.py crossfit

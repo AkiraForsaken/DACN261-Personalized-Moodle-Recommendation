@@ -1,7 +1,9 @@
 # Running the experiment notebooks on Google Colab
 
-Every notebook in [`notebooks/`](notebooks/) runs on Colab as it is, from its
-**Open in Colab** badge. The code comes from this (public) repository; the
+Optional. The executed notebooks in [`notebooks/`](notebooks/) are the record of
+the Phase 1 results; Colab is only for rerunning them. Every notebook runs on
+Colab as it is: open it in Colab with File > Open notebook > GitHub, from this
+repository. The code comes from this (public) repository; the
 data does not: it is about 1.7 GB and is kept out of git. It is uploaded once
 to Google Drive as three zips (about 490 MB together).
 

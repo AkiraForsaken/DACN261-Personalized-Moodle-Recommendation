@@ -5,7 +5,8 @@ best, and how many learners does a deep model need? Six nested cohorts (300 to
 20,000 learners) × five deep models (DKT, SAKT, AKT, DKVMN, SAINT) × three
 seeds, against five simple baselines, all scored on the same test targets.
 Tables and figures: notebook `experiments/notebooks/04_kt_benchmark_results.ipynb`;
-fairness checks: `experiments/notebooks/05_kt_benchmark_fairness.ipynb`.
+fairness checks: `experiments/notebooks/05_kt_benchmark_fairness.ipynb`. The
+executed notebooks, with their saved outputs, are the record of these results.
 
 ---
 

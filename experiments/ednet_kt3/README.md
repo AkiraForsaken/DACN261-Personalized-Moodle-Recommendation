@@ -40,7 +40,9 @@ Moodle.
 
 ## Run
 
-Open the notebook and run all cells (`.venv-kt`, or Colab: [../COLAB.md](../COLAB.md)).
+The executed notebook in the repository is the record of these results; its
+saved outputs show every table. To rerun it, open the notebook and run all cells
+(`.venv-kt`, or optionally Colab: [../COLAB.md](../COLAB.md)).
 `RUN = "saved"` shows the stored results; `"recompute"` redoes the promotion
 gate from the saved predictions and the replay on CPU, without training;
 `"retrain"` trains AKT again (GPU). The conversion runs only when the workspace

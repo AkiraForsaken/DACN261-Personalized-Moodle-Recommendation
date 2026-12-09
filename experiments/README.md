@@ -152,6 +152,11 @@ Notebook 03 trains only when `DRY_RUN = False`. Notebooks 01–04 and A1 also
 copy their figures and LaTeX tables into the report folder when it exists;
 tables edited by hand there are never overwritten.
 
-**On Google Colab:** every notebook has an *Open in Colab* badge. Its first
-cell clones this repository and unpacks the experiment's data zip from Google
-Drive; nothing is retrained. Setup: [COLAB.md](COLAB.md).
+**The record.** For Phase 1 the executed notebooks in this repository, with
+their saved outputs, are the published record of every result; reading them
+needs no external link and no data.
+
+**On Google Colab (optional):** a notebook opened in Colab (File > Open
+notebook > GitHub) runs as it is: its first cell clones this repository and
+unpacks the experiment's data zip from your Google Drive; nothing is retrained.
+Setup: [COLAB.md](COLAB.md).
