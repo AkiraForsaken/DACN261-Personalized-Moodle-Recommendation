@@ -78,9 +78,10 @@ def reference_time(inputs, population=None):
             value = stamp.timestamp()
     if value is None:
         times = [
-            l.last_active
-            for l in inputs.learners.values()
-            if l.last_active is not None and (population is None or l.population == population)
+            learner.last_active
+            for learner in inputs.learners.values()
+            if learner.last_active is not None
+            and (population is None or learner.population == population)
         ]
         value = max(times) if times else None
     floor = None if inputs.as_of else inputs.cohort_clock.get(population)
@@ -115,7 +116,8 @@ def recommend(
             now=reference_time(inputs, learner.population),
         )
         forward = place_challenges(
-            remediation, forward_candidates(learner, inputs.course, config.MAX_PREPARE)
+            remediation,
+            forward_candidates(learner, inputs.course, config.MAX_PREPARE),
         )
         chosen = rank(remediation, forward, top_n, config.MAX_REMEDIATION)
         chosen = mark_stuck(chosen, learner, inputs.course)
@@ -359,7 +361,7 @@ def generate(
         # The "now" each population was measured against (absence rule).
         "reference_times": {
             population: reference_time(inputs, population)
-            for population in sorted({l.population for l in inputs.learners.values()})
+            for population in sorted({learner.population for learner in inputs.learners.values()})
         },
         "inputs": inputs.input_files,
         "semantics": {

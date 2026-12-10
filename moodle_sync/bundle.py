@@ -246,15 +246,34 @@ def _course_structure(data_dir):
         kc = graph.kc_of_lesson.get(activity.module_id)
         if kc is not None:
             order.setdefault(kc, len(order) + 1)
-    per_kc = {
-        kc: {
+    per_kc = {}
+    for kc in set(graph.lesson_of_kc) | set(graph.quiz_of_kc):
+        lesson_cmid = graph.lesson_of_kc.get(kc)
+        quiz_cmid = graph.quiz_of_kc.get(kc)
+        home = graph.by_module.get(lesson_cmid) or graph.by_module.get(quiz_cmid)
+        per_kc[kc] = {
             "kc_order": order.get(kc),
-            "lesson_cmid": graph.lesson_of_kc.get(kc),
-            "quiz_cmid": graph.quiz_of_kc.get(kc),
+            "lesson_cmid": lesson_cmid,
+            "quiz_cmid": quiz_cmid,
+            # The section of the KC's own lesson (or check quiz) is its unit.
+            "topic": (home.topic or None) if home else None,
         }
-        for kc in set(graph.lesson_of_kc) | set(graph.quiz_of_kc)
-    }
     return per_kc, unit_of_topic
+
+
+def _topic_of_kc(profile_dir, per_kc, unit_of_topic):
+    """KC -> topic: the section of its lesson or check quiz; for a KC with
+    neither, the earliest section the skill map links it to (never a late
+    section such as the challenge quizzes, whatever its name sorts as)."""
+    skill_map = _skill_map(profile_dir).dropna(subset=["kc_id", "topic"])
+    earliest = (
+        skill_map.assign(_section=skill_map["topic"].map(unit_of_topic).fillna(float("inf")))
+        .sort_values(["kc_id", "_section", "topic"], kind="mergesort")
+        .drop_duplicates("kc_id")
+    )
+    topics = dict(zip(earliest["kc_id"], earliest["topic"]))
+    topics.update({kc: info["topic"] for kc, info in per_kc.items() if info["topic"]})
+    return topics
 
 
 def _profiles(profile_dir):
@@ -312,28 +331,27 @@ def _kc_states(profile_dir, per_kc, unit_of_topic):
         weak = weak[weak["entity_type"].eq("kc")]
     if "knowledge_level" in weak:
         weak_columns.append("knowledge_level")
-    skill_map = _skill_map(profile_dir)
     states = states.merge(
         weak[weak_columns].rename(columns={"entity_id": "kc_id"}),
         on=["learner_id", "kc_id"],
         how="left",
-    ).merge(
-        skill_map[["kc_id", "topic"]].drop_duplicates("kc_id"), on="kc_id", how="left"
     )
     attempts = pd.to_numeric(states["attempt_count"], errors="coerce")
     accuracy = pd.to_numeric(states["observed_accuracy"], errors="coerce")
     kc = states["kc_id"].astype(str)
-    structure = lambda key: kc.map(lambda k: per_kc.get(k, {}).get(key)).astype(
-        "Int64"
-    )  # noqa: E731
+    topic = kc.map(_topic_of_kc(profile_dir, per_kc, unit_of_topic))
+
+    def structure(key):
+        return kc.map(lambda k: per_kc.get(k, {}).get(key)).astype("Int64")
+
     return pd.DataFrame(
         {
             "userid": _user_ids(states, "learner_kc_state.csv"),
             "kc_id": kc,
             "kc_name": states["kc_name"],
             "dimension": states["kc_dimension"],
-            "topic": states["topic"],
-            "unit_number": states["topic"].map(unit_of_topic).astype("Int64"),
+            "topic": topic,
+            "unit_number": topic.map(unit_of_topic).astype("Int64"),
             "kc_order": structure("kc_order"),
             "lesson_cmid": structure("lesson_cmid"),
             "quiz_cmid": structure("quiz_cmid"),
@@ -429,13 +447,7 @@ def _recommendations(recommendation_dir):
             "userid": _user_ids(recommendations, "recommendations.csv"),
             "rank": recommendations["rank"].astype("int64"),
             "group": recommendations["group"],
-            # Older recommendation files have no failure branches.
-            "trigger_cmid": pd.to_numeric(
-                recommendations.get(
-                    "trigger_cmid", pd.Series(index=recommendations.index)
-                ),
-                errors="coerce",
-            ).astype("Int64"),
+            "trigger_cmid": _count(recommendations, "trigger_cmid"),
             "cmid": recommendations["course_module_id"].astype("int64"),
             "activity_type": recommendations["activity_type"],
             "kc_id": recommendations["kc_id"],

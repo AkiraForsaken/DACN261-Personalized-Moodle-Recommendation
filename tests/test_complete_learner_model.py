@@ -389,11 +389,12 @@ def test_engagement_summarizes_collector_rows_without_legacy_topic_state():
 @pytest.mark.parametrize(
     "attempts, observed, predicted, expected",
     [
-        (4, 0.25, 0.90, "evidence_based_concern"),   # evidence wins over high prediction
-        (4, 0.90, 0.20, "no_current_concern"),       # good evidence overrides low prediction
-        (0, None, 0.30, "prediction_based_concern"),  # cold-start, low prediction
-        (0, None, 0.95, "insufficient_evidence"),     # cold-start, high prediction != mastery
-        (2, 0.0, 0.90, "insufficient_evidence"),      # 0/2 correct is not "mastered"
+        (4, 0.25, 0.90, "no_current_concern"),       # KT mastery recovers from early failures (stops loops)
+        (4, 0.90, 0.20, "evidence_based_concern"),   # KT catches recent drop below 0.60
+        (4, 0.25, None, "evidence_based_concern"),   # falls back to observed accuracy when prediction missing
+        (0, None, 0.30, "prediction_based_concern"), # cold-start, low prediction
+        (0, None, 0.95, "insufficient_evidence"),    # cold-start, high prediction != mastery
+        (2, 0.0, 0.90, "insufficient_evidence"),     # < 3 attempts stays early estimate
         (2, 0.0, 0.30, "prediction_based_concern"),
         (0, None, 0.70, "insufficient_evidence"),
     ],

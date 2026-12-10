@@ -1,34 +1,26 @@
-"""Explainable evidence- and prediction-based weak-area screening.
+"""Explainable KT-driven weak-area screening.
 
 Rules (first match wins), applied per learner-KC row:
 
-1. >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN direct attempts and observed accuracy
-   below LOW_OBSERVED_ACCURACY            -> evidence_based_concern
-2. >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN direct attempts, accuracy not low
-                                          -> no_current_concern
+1. >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN direct attempts and KT
+   predicted_correctness (fallback observed_accuracy) below
+   LOW_PREDICTED_CORRECTNESS (0.60)       -> evidence_based_concern
+2. >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN direct attempts and KT
+   predicted_correctness at or above 0.60 -> no_current_concern
 3. fewer attempts and predicted_correctness below LOW_PREDICTED_CORRECTNESS
                                           -> prediction_based_concern
 4. otherwise                              -> insufficient_evidence
 
-A high prediction is never promoted to a "mastery" label: with limited direct
-evidence the row stays insufficient_evidence. Cold-start rows can therefore only
-be prediction_based_concern or insufficient_evidence, never evidence-based.
-
-Rule 3 does not apply to a row whose "prediction" is a prior shared by every
-learner without answers on the KC: BKT (default or fitted, stages 1-2) models
-each KC on its own, so a KC with no answers gets the same value for everyone,
-and a learner with no answers at all gets the same deep-model input as every
-other new learner. Flagging such a row would mark every unseen KC of every new
-learner as a concern, so it is insufficient_evidence. Only a promoted deep model
-(stage 3) for a learner who has answered elsewhere in the course gives a
-cold-start KC a prediction of their own, which may raise a
-prediction_based_concern.
+Using the sequential KT estimate for Rules 1–2 lets a learner who struggled
+early and later demonstrated mastery recover cleanly instead of remaining
+trapped by a lifetime cumulative ratio. Cold-start rows (0 attempts with a
+shared prior in stages 1–2) still stay insufficient_evidence so unseen KCs
+are never spuriously flagged.
 """
 
 import pandas as pd
 
 from .config import (
-    LOW_OBSERVED_ACCURACY,
     LOW_PREDICTED_CORRECTNESS,
     MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN,
     UNVERSIONED_MAPPING,
@@ -46,21 +38,20 @@ CONCERN_STATUSES = (
 
 def _classify(attempts, observed, predicted, is_shared_prior=False):
     low_pred = f"{LOW_PREDICTED_CORRECTNESS:.2f}"
-    if attempts >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN and observed is not None:
-        if observed < LOW_OBSERVED_ACCURACY:
+    score = predicted if predicted is not None else observed
+    if attempts >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN and score is not None:
+        obs_note = f" (observed accuracy {observed:.3f})" if observed is not None else ""
+        metric = "Estimated understanding" if predicted is not None else "Observed accuracy"
+        if score < LOW_PREDICTED_CORRECTNESS:
             reason = (
-                f"Observed accuracy {observed:.3f} is below {LOW_OBSERVED_ACCURACY:.2f} "
-                f"across {attempts} direct attempts"
+                f"{metric} {score:.3f} is below {low_pred} "
+                f"after {attempts} direct attempts{obs_note}"
             )
-            if predicted is not None and predicted < LOW_PREDICTED_CORRECTNESS:
-                reason += (
-                    f"; predicted correctness {predicted:.3f} is also below {low_pred}"
-                )
             return "evidence_based_concern", reason
         return (
             "no_current_concern",
-            f"Observed accuracy {observed:.3f} is at or above {LOW_OBSERVED_ACCURACY:.2f} "
-            f"across {attempts} direct attempts",
+            f"{metric} {score:.3f} is at or above {low_pred} "
+            f"after {attempts} direct attempts{obs_note}",
         )
 
     basis = (
@@ -77,8 +68,8 @@ def _classify(attempts, observed, predicted, is_shared_prior=False):
     if predicted is not None and predicted < LOW_PREDICTED_CORRECTNESS:
         return (
             "prediction_based_concern",
-            f"Predicted correctness {predicted:.3f} is below {low_pred}; {basis}. "
-            "Model prediction only: not verified difficulty and not a mastery estimate",
+            f"Estimated understanding {predicted:.3f} is below {low_pred}; {basis}. "
+            "Early model estimate with limited direct evidence",
         )
     if predicted is None:
         return (
@@ -87,8 +78,8 @@ def _classify(attempts, observed, predicted, is_shared_prior=False):
         )
     return (
         "insufficient_evidence",
-        f"{basis[0].upper()}{basis[1:]}; predicted correctness {predicted:.3f} is not below "
-        f"{low_pred}, so no prediction-based concern is raised",
+        f"{basis[0].upper()}{basis[1:]}; estimated understanding {predicted:.3f} is not below "
+        f"{low_pred}, so no concern is raised",
     )
 
 
@@ -100,13 +91,9 @@ def _count(value):
 def identify_weak_areas(
     states, generated_at, mapping_version=UNVERSIONED_MAPPING, kc_names=None
 ):
-    """Classify KC-level concerns without interpreting predictions as mastery.
-
-    ``kc_names`` maps kc_id to the course's KC name; without it the id is used.
-    """
+    """Classify KC-level concerns from the KT knowledge state and direct evidence count."""
     kc_names = kc_names or {}
     rows = []
-    # Answers per learner over every KC: a learner with none has no personal signal.
     answered = (
         pd.to_numeric(states["attempt_count"], errors="coerce").fillna(0)
         .groupby(states["learner_id"].astype(str)).sum()
@@ -137,7 +124,7 @@ def identify_weak_areas(
                 "entity_id": state.kc_id,
                 "entity_name": kc_names.get(str(state.kc_id), state.kc_id),
                 "concern_status": concern_status,
-                "knowledge_level": knowledge_level(attempts, observed),
+                "knowledge_level": knowledge_level(attempts, observed, predicted),
                 "observed_accuracy": observed,
                 "predicted_correctness": predicted,
                 "evidence_count": evidence,

@@ -229,6 +229,7 @@ thesis_docs/
 courses/
 backups/
 .claude/
+.agents/
 # Experiment exports: local copies of the aggregate tables. The executed
 # notebooks in experiments/notebooks/ (with their outputs) are the published record.
 experiments/results/

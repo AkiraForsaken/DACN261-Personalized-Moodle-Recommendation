@@ -113,7 +113,7 @@ def roster_populations(roster):
 
     The collector labels each learner there, so a real learner enrolled next
     to simulated ones stays ``moodle_collector``. A roster without the column
-    (older exports) labels nobody and ``detect_population`` applies.
+    labels nobody and ``detect_population`` applies.
     """
     if roster.empty or not {"learner_id", "is_simulated"} <= set(roster.columns):
         return {}

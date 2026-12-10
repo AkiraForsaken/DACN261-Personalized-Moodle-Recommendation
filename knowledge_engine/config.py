@@ -6,7 +6,7 @@ learner data, and the thesis must not present them as empirically optimised.
 
 from pathlib import Path
 
-from course_workspace import REAL_POPULATION, SIMULATED_POPULATION
+from course_workspace import REAL_POPULATION, SIMULATED_POPULATION  # noqa: F401 (re-exported)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Course data, knowledge states, the active-model record and the course's deep

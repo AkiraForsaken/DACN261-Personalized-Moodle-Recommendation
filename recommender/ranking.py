@@ -16,33 +16,36 @@ the rule that put it there. An activity appears once: its most specific reason
 
 from dataclasses import replace
 
-from . import schemas
+from . import config, schemas
 
 
 def place_challenges(remediation, forward):
-    """``forward`` with the challenge items right after the next course item.
+    """``forward`` with challenge items placed right after the first onward
+    course activity that the visible list will show (slot #2 of the onward path).
 
-    ``select`` keeps one onward slot; it belongs to the first onward item the
-    list will really show (not a prepare lesson, and not an activity that is
-    also a remediation item, which ``select`` takes out of ``forward``). The
-    challenges come right after it, so they never take that slot. Applied
-    once, before ``select`` or ``order_queue``; ``window`` keeps the queue's
-    order, as its PHP twin does.
+    ``select`` keeps at least one onward slot for the main learning path;
+    placing a fresh challenge immediately after that first onward item keeps it
+    visible right after passing a check quiz without displacing the main path,
+    while ``challenge_candidates`` and ``window`` expire it as soon as the
+    learner moves on to any other topic.
     """
     challenges = [c for c in forward if c.reason_code == schemas.CHALLENGE_STRONG_KC]
     if not challenges:
         return list(forward)
     rest = [c for c in forward if c.reason_code != schemas.CHALLENGE_STRONG_KC]
     remediation_modules = {candidate.module_id for candidate in remediation}
-    anchor = next(
+    first_onward = next(
         (
-            index for index, c in enumerate(rest)
+            index
+            for index, c in enumerate(rest)
             if c.reason_code != schemas.PREPARE_PREDICTED_DIFFICULTY
             and c.module_id not in remediation_modules
         ),
         None,
     )
-    position = len(rest) if anchor is None else anchor + 1
+    if first_onward is None:
+        return rest + challenges
+    position = first_onward + 1
     return rest[:position] + challenges + rest[position:]
 
 
@@ -155,7 +158,17 @@ def window(queue, done_module_ids, top_n, max_remediation, active_triggers=()):
     tests/fixtures/recommendation_window.json holds cases both must agree on.
     """
     done = set(done_module_ids)
-    remaining = [c for c in effective_queue(queue, active_triggers) if c.module_id not in done]
+    eff = effective_queue(queue, active_triggers)
+    moved_on = any(
+        c.module_id in done and c.reason_code != schemas.CHALLENGE_STRONG_KC
+        for c in eff
+    )
+    remaining = [
+        c
+        for c in eff
+        if c.module_id not in done
+        and not (moved_on and c.reason_code == schemas.CHALLENGE_STRONG_KC)
+    ]
     remediation = [
         replace(c, priority=(index,))
         for index, c in enumerate(remaining)

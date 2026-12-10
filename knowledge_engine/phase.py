@@ -360,7 +360,7 @@ def run_gate(data_config, artifacts_dir, selection, kt_dir, reps=config.GATE_BOO
     dpath = Path(data_config["dpath"])
     tv = pd.read_csv(dpath / data_config["train_valid_file"])
     test = pd.read_csv(dpath / data_config["test_file"])
-    train_rows, valid_rows = tv[tv["fold"] == 0], tv[tv["fold"] == 1]
+    train_rows = tv[tv["fold"] == 0]
 
     targets = deep_test_targets(data_config)
     y = targets["response"].to_numpy()

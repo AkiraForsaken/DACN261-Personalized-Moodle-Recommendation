@@ -356,6 +356,60 @@
    ]
   },
   {
+   "name": "a fresh challenge stays at slot 2 while nothing else is done",
+   "queue": [
+    {
+     "cmid": 1,
+     "group": "forward"
+    },
+    {
+     "cmid": 2,
+     "group": "forward",
+     "reason": "challenge_strong_kc"
+    },
+    {
+     "cmid": 3,
+     "group": "forward"
+    }
+   ],
+   "done": [],
+   "active": [],
+   "top_n": 5,
+   "max_remediation": 3,
+   "expected": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "name": "moving on to another activity expires a queued challenge",
+   "queue": [
+    {
+     "cmid": 1,
+     "group": "forward"
+    },
+    {
+     "cmid": 2,
+     "group": "forward",
+     "reason": "challenge_strong_kc"
+    },
+    {
+     "cmid": 3,
+     "group": "forward"
+    }
+   ],
+   "done": [
+    1
+   ],
+   "active": [],
+   "top_n": 5,
+   "max_remediation": 3,
+   "expected": [
+    3
+   ]
+  },
+  {
    "name": "random 0",
    "queue": [
     {

@@ -271,9 +271,10 @@ def test_a_strong_checked_kc_gets_its_challenge_quiz_second_in_the_forward_items
     assert forward[1].evidence["check_quiz_module_id"] == CHECK_A
     assert schemas.REASON_GROUPS[schemas.CHALLENGE_STRONG_KC] == schemas.GROUP_FORWARD
     assert "harder questions" in reason_text(forward[1], _course())
-    # In the visible list too (forward slots).
+    # In the visible list right after the first onward activity (slot #2).
     top = recommend(learner, _inputs(learner), top_n=5)
-    assert CHALLENGE_A in [c.module_id for c in top]
+    assert top[0].module_id != CHALLENGE_A
+    assert top[1].module_id == CHALLENGE_A
 
 
 def test_no_challenge_without_enough_evidence_a_pass_or_once_attempted():
@@ -298,6 +299,47 @@ def test_at_most_one_challenge_the_most_recently_checked_kc():
         kcs={**STRONG_A, "KC-B": KCState(5, 1.0, 0.9, 220, "no_current_concern")},
     )
     assert _codes(challenge_candidates(learner, _course())) == [(CHALLENGE_B, schemas.CHALLENGE_STRONG_KC)]
+
+
+def test_challenge_expires_as_soon_as_learner_touches_any_other_topic():
+    # Passed CHECK_A strongly, then attempted CHECK_B -> CHALLENGE_A expires.
+    moved_check = _learner(
+        activities={CHECK_A: _passed(120), CHECK_B: _passed(220)},
+        kcs={**STRONG_A, "KC-B": KCState(5, 0.6, 0.65, 220, "no_current_concern")},
+    )
+    assert challenge_candidates(moved_check, _course()) == []
+
+    # Passed CHECK_A strongly, then opened LESSON_B in the SAME unit -> CHALLENGE_A expires.
+    moved_lesson_same_unit = _learner(
+        activities={
+            CHECK_A: _passed(120),
+            LESSON_B: ActivityState("completed", last_viewed=180, view_times=(180,)),
+        },
+        kcs=STRONG_A,
+    )
+    assert challenge_candidates(moved_lesson_same_unit, _course()) == []
+
+    # Passed CHECK_A strongly, then attempted PRACTICE_B in the SAME unit -> CHALLENGE_A expires.
+    moved_practice_same_unit = _learner(
+        activities={
+            CHECK_A: _passed(120),
+            PRACTICE_B: ActivityState("completed", attempt_count=1, last_attempt=180),
+        },
+        kcs=STRONG_A,
+    )
+    assert challenge_candidates(moved_practice_same_unit, _course()) == []
+
+    # Peeked at LESSON_C in Unit 2 EARLIER (t=50), then passed CHECK_A (t=120) -> still fresh!
+    peeked_earlier = _learner(
+        activities={
+            LESSON_C: ActivityState("completed", last_viewed=50, view_times=(50,)),
+            CHECK_A: _passed(120),
+        },
+        kcs=STRONG_A,
+    )
+    assert _codes(challenge_candidates(peeked_earlier, _course())) == [
+        (CHALLENGE_A, schemas.CHALLENGE_STRONG_KC)
+    ]
 
 
 # ------------------------------------------------------------------ contract
@@ -421,6 +463,10 @@ def test_the_challenge_never_takes_the_reserved_next_in_course_slot_from_a_prepa
     assert forward[0].reason_code == schemas.PREPARE_PREDICTED_DIFFICULTY
     assert forward[1].reason_code == schemas.CONTINUE_COURSE
     assert forward[2].module_id == CHALLENGE_A
+    chosen = select([], forward, top_n=5, max_remediation=3)
+    assert chosen[0].reason_code == schemas.PREPARE_PREDICTED_DIFFICULTY
+    assert chosen[1].reason_code == schemas.CONTINUE_COURSE
+    assert chosen[2].module_id == CHALLENGE_A
 
 
 def test_the_challenge_follows_the_next_course_item_the_list_really_shows():

@@ -2,6 +2,8 @@
 
 import pandas as pd
 
+from .events import is_learning_event, utc_times
+
 BEHAVIOR_COLUMNS = [
     "learner_id",
     "observation_start",
@@ -17,13 +19,6 @@ BEHAVIOR_COLUMNS = [
     "behavior_summary_status",
     "generated_at",
 ]
-
-
-def _event_timestamps(events):
-    if "timestamp_unix" in events.columns:
-        unix = pd.to_numeric(events["timestamp_unix"], errors="coerce")
-        return pd.to_datetime(unix, unit="s", errors="coerce", utc=True)
-    return pd.to_datetime(events["timestamp"], errors="coerce", utc=True)
 
 
 def _session_ids(events):
@@ -67,7 +62,7 @@ def build_behavior(events, activities, generated_at):
         )
 
     frame = events.copy()
-    frame["timestamp"] = _event_timestamps(frame)
+    frame["timestamp"] = utc_times(frame, "timestamp_unix", "timestamp")
     frame = frame.dropna(subset=["timestamp"])
     if frame.empty:
         return pd.DataFrame(columns=BEHAVIOR_COLUMNS)
@@ -88,18 +83,7 @@ def build_behavior(events, activities, generated_at):
         frame["topic"] = pd.NA
 
     category = frame["event_category"].astype("string")
-    if "is_learning_event" in frame:
-        learning = pd.to_numeric(frame["is_learning_event"], errors="coerce").eq(1)
-    else:
-        learning = category.isin(
-            [
-                "content_view",
-                "lesson_interaction",
-                "question_interaction",
-                "quiz_attempt",
-            ]
-        )
-    frame["_learning"] = learning
+    frame["_learning"] = is_learning_event(frame)
     frame["_practice"] = category.isin(["quiz_attempt", "question_interaction"])
     frame["_review"] = category.eq("quiz_review")
 

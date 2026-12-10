@@ -3,11 +3,11 @@
 import csv
 import json
 import math
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 from .config import t
-from .db import output_dir, question_kc_mapping_file, unix_to_local, write_csv
+from .db import output_dir, question_kc_mapping_file, write_csv
 
 ANSWER_EVENT_COLUMNS = [
     "learner_id",

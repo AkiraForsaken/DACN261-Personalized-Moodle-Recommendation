@@ -92,6 +92,14 @@ def test_full_run_then_refresh_give_bundles_moodle_can_import(client):
     assert client.get(f"/v1/courses/{COURSE_ID}/cohort", headers=HEADERS).json()["learners"] == 5
 
 
+def test_delete_course_workspace_removes_folder(client):
+    assert COURSE_ID in client.get("/health", headers=HEADERS).json()["courses"]
+    resp = client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS)
+    assert resp.status_code == 200 and resp.json() == {"deleted": True, "course_id": COURSE_ID}
+    assert COURSE_ID not in client.get("/health", headers=HEADERS).json()["courses"]
+    assert client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS).status_code == 404
+
+
 def test_a_replaced_or_unknown_bundle_is_gone(client):
     response = client.get(f"/v1/courses/{COURSE_ID}/bundles/{'0' * 20}.zip", headers=HEADERS)
     assert response.status_code == 410

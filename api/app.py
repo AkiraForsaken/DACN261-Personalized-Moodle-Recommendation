@@ -22,6 +22,7 @@ import json
 import math
 import os
 import secrets
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -116,6 +117,8 @@ def _course_status(space):
         "reason": model.get("reason"),
         "mapping_version": model.get("mapping_version"),
         "deep_model": (model.get("deep_model") or {}).get("model_name"),
+        "calibration": model.get("calibration"),
+        "oracle_auc": model.get("oracle_auc_all_answers"),
         "gate_margin": model.get("gate_min_auc_margin"),  # older records: a fixed margin
         "gate_rule": model.get("gate_rule"),
         "gate": {
@@ -123,10 +126,16 @@ def _course_status(space):
             "bkt_auc": (gate.get("bkt") or {}).get("auc"),
             "n_targets": gate.get("n_targets"),
             "n_test_learners": gate.get("n_test_learners"),
-            # The gate's opponents and the paired intervals.
+            # The gate's opponents, paired intervals, calibration ECE and fit metadata.
             "bkt_fitted_auc": (gate.get("auc") or {}).get("bkt_fitted"),
             "logistic_auc": (gate.get("auc") or {}).get("logistic"),
+            "auc_ci_95": gate.get("auc_ci_95"),
             "differences": gate.get("differences"),
+            "ece": gate.get("ece"),
+            "bkt_metrics": gate.get("bkt"),
+            "deep_metrics": gate.get("deep"),
+            "bootstrap": gate.get("bootstrap"),
+            "kcs_fitted": gate.get("kcs_fitted"),
         } if gate else None,
     }
     report["last_full_run"] = json.loads(built.read_text())["generated_at"] if built.is_file() else None
@@ -140,6 +149,7 @@ def create_app(settings=None, manager=None):
     app = FastAPI(title="Microlearning engine", version=API_VERSION, docs_url=None, redoc_url=None,
                   openapi_url=None)
     app.state.manager = manager
+    started_at = pd.Timestamp.now(tz="UTC").isoformat()
 
     def require_token(x_api_token: str | None = Header(default=None)):
         if x_api_token is None or not secrets.compare_digest(
@@ -179,7 +189,12 @@ def create_app(settings=None, manager=None):
     @app.get("/health")
     async def health(x_api_token: str | None = Header(default=None)):
         """Liveness for anyone; the list of courses only with the token."""
-        body = {"status": "ok", "version": API_VERSION, "active_jobs": len(manager.active())}
+        body = {
+            "status": "ok",
+            "version": API_VERSION,
+            "active_jobs": len(manager.active()),
+            "started_at": started_at,
+        }
         if x_api_token is not None and secrets.compare_digest(
             x_api_token.encode(), settings.api_token.encode()
         ):
@@ -210,6 +225,15 @@ def create_app(settings=None, manager=None):
         # checks that the course exists in Moodle).
         workspace(course_id, must_exist=False)
         return await answer(manager.submit(course_id, KIND_FULL), wait)
+
+    @app.delete("/v1/courses/{course_id}", dependencies=auth)
+    def delete_course_workspace(course_id: int = PathParam(ge=2)):
+        """Remove a course workspace from disk (e.g. after deleting the course in Moodle)."""
+        space = workspace(course_id)
+        if any(j.course_id == course_id for j in manager.active()):
+            raise HTTPException(status_code=409, detail=f"Course {course_id} has an active job")
+        shutil.rmtree(space.base)
+        return {"deleted": True, "course_id": course_id}
 
     @app.get("/v1/jobs", dependencies=auth)
     def jobs(course_id: int | None = Query(None, ge=2), limit: int = Query(50, ge=1, le=500)):

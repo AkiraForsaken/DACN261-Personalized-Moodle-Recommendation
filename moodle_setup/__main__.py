@@ -148,7 +148,7 @@ def annotate_plan(args):
     answers = sum(len(a["answers"]) for learner in annotated["learners"] for a in learner["attempts"])
     print(
         f"Plan reproduced exactly ({answers:,} answers). Wrote {target} with p_correct per answer "
-        f"and the Moodle user of {sum('moodle_userid' in l for l in annotated['learners'])} learners."
+        f"and the Moodle user of {sum('moodle_userid' in learner for learner in annotated['learners'])} learners."
     )
 
 

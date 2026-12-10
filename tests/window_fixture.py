@@ -35,7 +35,7 @@ def candidates(queue):
     return [
         Candidate(item["cmid"], schemas.REVISE_BEFORE_RETRY, trigger_module_id=item["trigger"])
         if item.get("trigger")
-        else Candidate(item["cmid"], CODE_OF_GROUP[item["group"]])
+        else Candidate(item["cmid"], item.get("reason") or CODE_OF_GROUP[item["group"]])
         for item in queue
     ]
 
@@ -85,6 +85,16 @@ def make_cases(seed=11, count=40):
         {"name": "two failed quizzes keep the remediation cap", "queue": [
             {"cmid": 9, "group": "forward"}, *_branch(3, 1, 2, 3), *_branch(6, 4, 5, 6)],
             "done": [], "active": [3, 6]},
+        {"name": "a fresh challenge stays at slot 2 while nothing else is done", "queue": [
+            {"cmid": 1, "group": "forward"},
+            {"cmid": 2, "group": "forward", "reason": schemas.CHALLENGE_STRONG_KC},
+            {"cmid": 3, "group": "forward"}],
+            "done": [], "active": []},
+        {"name": "moving on to another activity expires a queued challenge", "queue": [
+            {"cmid": 1, "group": "forward"},
+            {"cmid": 2, "group": "forward", "reason": schemas.CHALLENGE_STRONG_KC},
+            {"cmid": 3, "group": "forward"}],
+            "done": [1], "active": []},
     ]
     for index in range(count):
         size = rng.randint(1, 14)

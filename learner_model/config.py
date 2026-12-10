@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from course_workspace import REAL_POPULATION, SIMULATED_POPULATION
+from course_workspace import REAL_POPULATION, SIMULATED_POPULATION  # noqa: F401 (re-exported)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Inputs and outputs live in the course workspace (see course_workspace): the

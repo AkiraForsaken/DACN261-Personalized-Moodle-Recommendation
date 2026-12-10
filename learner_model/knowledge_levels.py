@@ -1,24 +1,30 @@
-"""Knowledge levels: one display category per learner and KC, from answers only.
+"""Knowledge levels: one mastery category per learner and KC, driven by the
+knowledge-tracing model's estimated understanding once enough direct evidence exists.
 
-    not_assessed  no answer on the KC
-    started       1 or 2 answers: too few to judge
-    weak          >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN answers, accuracy below
-                  LOW_OBSERVED_ACCURACY  (exactly the evidence-based concern)
-    developing    as many answers, accuracy from LOW_ up to STRONG_OBSERVED_ACCURACY
-    strong        as many answers, accuracy at or above STRONG_OBSERVED_ACCURACY
+    not_assessed  0 answers on the KC (no personal signal; cold-start prior only)
+    started       1 or 2 answers: early estimate, too few answers for a firm level
+    weak          >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN answers and KT
+                  predicted_correctness below LOW_PREDICTED_CORRECTNESS (0.60)
+                  (matches evidence_based_concern; falls back to observed_accuracy
+                  only when no prediction is available)
+    developing    >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN answers and KT
+                  predicted_correctness in [0.60, 0.80)
+    strong        >= MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN answers and KT
+                  predicted_correctness >= HIGH_PREDICTED_CORRECTNESS (0.80)
 
-The level ignores model predictions on purpose. It means the same whether BKT
-or the deep model is in charge, and a teacher can check it
-against the learner's answers. It is a display category with uncalibrated
-thresholds, not a mastery estimate.
+Using the sequential KT estimate instead of lifetime cumulative accuracy allows
+a learner who struggled early and later mastered the KC to recover cleanly
+rather than remaining trapped below a lifetime ratio. Thresholds (3 answers,
+0.60, 0.80) remain prototype configuration choices to be calibrated per course
+in Phase 2.
 """
 
 import pandas as pd
 
 from .config import (
-    LOW_OBSERVED_ACCURACY,
+    HIGH_PREDICTED_CORRECTNESS,
+    LOW_PREDICTED_CORRECTNESS,
     MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN,
-    STRONG_OBSERVED_ACCURACY,
 )
 
 LEVEL_STRONG = "strong"
@@ -37,20 +43,26 @@ KNOWLEDGE_LEVELS = (
 LEVEL_COUNT_COLUMNS = [f"{level}_kc_count" for level in KNOWLEDGE_LEVELS]
 
 
-def knowledge_level(attempts, observed_accuracy):
-    """The level of one learner-KC state from its answer count and accuracy."""
+def _effective_score(observed_accuracy, predicted_correctness):
+    """Prefer KT predicted_correctness when present, else observed_accuracy."""
+    if predicted_correctness is not None and not pd.isna(predicted_correctness):
+        return float(predicted_correctness)
+    if observed_accuracy is not None and not pd.isna(observed_accuracy):
+        return float(observed_accuracy)
+    return None
+
+
+def knowledge_level(attempts, observed_accuracy, predicted_correctness=None):
+    """The mastery category of one learner-KC state from evidence count and KT estimate."""
     attempts = 0 if attempts is None or pd.isna(attempts) else int(attempts)
     if attempts == 0:
         return LEVEL_NOT_ASSESSED
-    if (
-        attempts < MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN
-        or observed_accuracy is None
-        or pd.isna(observed_accuracy)
-    ):
+    score = _effective_score(observed_accuracy, predicted_correctness)
+    if attempts < MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN or score is None:
         return LEVEL_STARTED
-    if observed_accuracy < LOW_OBSERVED_ACCURACY:
+    if score < LOW_PREDICTED_CORRECTNESS:
         return LEVEL_WEAK
-    if observed_accuracy < STRONG_OBSERVED_ACCURACY:
+    if score < HIGH_PREDICTED_CORRECTNESS:
         return LEVEL_DEVELOPING
     return LEVEL_STRONG
 
@@ -59,11 +71,16 @@ def levels_of(states):
     """A Series with the level of every row of a learner-KC state frame."""
     if states.empty:
         return pd.Series([], dtype="object", index=states.index)
+    observed_col = pd.to_numeric(states["observed_accuracy"], errors="coerce")
+    if "predicted_correctness" in states.columns:
+        predicted_col = pd.to_numeric(states["predicted_correctness"], errors="coerce")
+    else:
+        predicted_col = pd.Series([None] * len(states), index=states.index)
     return pd.Series(
         [
-            knowledge_level(attempts, observed)
-            for attempts, observed in zip(
-                states["attempt_count"], pd.to_numeric(states["observed_accuracy"], errors="coerce")
+            knowledge_level(attempts, observed, predicted)
+            for attempts, observed, predicted in zip(
+                states["attempt_count"], observed_col, predicted_col
             )
         ],
         index=states.index,

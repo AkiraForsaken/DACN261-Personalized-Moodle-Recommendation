@@ -60,6 +60,7 @@ Nothing here reads any benchmark dataset: KC identity belongs to the course.
 import hashlib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from .config import QUESTION_KC_MAPPING_IS_OVERRIDE, t
@@ -585,9 +586,7 @@ def _roles_report(known, quiz_kcs, catalog_rows, question_metadata):
         if row.get("activity_type") == "quiz"
         and str(row.get("course_module_id", "")).strip().isdigit()
     }
-    by_role = {}
-    for cmid, role in role_of.items():
-        by_role[role] = by_role.get(role, 0) + 1
+    by_role = dict(Counter(role_of.values()))
     checks = [cmid for cmid, role in role_of.items() if role == "check"]
     practised = {
         kc

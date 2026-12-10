@@ -105,12 +105,12 @@ def align_personas(plan, personas):
     def last_time(learner):
         return max((a["finish"] for a in learner["attempts"]), default=None)
 
-    others = [last_time(l) for l in plan if "persona" not in l and l["attempts"]]
+    others = [last_time(learner) for learner in plan if "persona" not in learner and learner["attempts"]]
     if not others:
         return
     cohort_last = max(others)
     by_name = {persona["name"]: persona for persona in personas}
-    for index, learner in enumerate(l for l in plan if "persona" in l):
+    for index, learner in enumerate(entry for entry in plan if "persona" in entry):
         own_last = last_time(learner)
         if own_last is None:
             continue
@@ -159,8 +159,7 @@ def simulate_plan(
     A course whose quizzes carry the roles of layout kc (``role`` ``checkin``
     or ``practice`` present) is simulated by ``simulate_unit_plan`` instead;
     ``items`` (entry id -> authored ``difficulty`` and ``cefr``) is used only
-    there. Everything below describes the path for courses without roles,
-    which is unchanged.
+    there. Everything below describes the path for courses without roles.
 
     ``quizzes`` is the course's ordered quiz list, each
     ``{"quiz_id": ..., "entries": [{"entry_id": ..., "kc_id": ...}, ...]}``,
@@ -189,8 +188,8 @@ def simulate_plan(
     Reading a lesson adds ``lesson_gain * learn_rate`` to the KC's practice
     gain (set ``lesson_gain=0`` for no effect). That a lesson helps at all is
     an ASSUMPTION of this generator, not a finding. Without ``lessons`` no
-    page behaviour is generated and no extra random numbers are drawn, so
-    offline simulation is unchanged.
+    page behaviour is generated and no extra random numbers are drawn, so the
+    answers are the same as without page behaviour.
 
     Returns ``(plan, manifest)``. ``plan`` is a list with one entry per learner:
     ``{"number", "learner_id", "enrol_start", "attempts": [{"quiz_id",

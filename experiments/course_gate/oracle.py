@@ -408,7 +408,7 @@ def write_report(report, kt_dir, active_model_file=None, update_record=True):
     (directory / f"{REPORT_NAME}.md").write_text(to_markdown(report), encoding="utf-8")
     if update_record and active_model_file and Path(active_model_file).is_file():
         record = json.loads(Path(active_model_file).read_text(encoding="utf-8"))
-        # Added after the decision; the gate itself is unchanged.
+        # Context for the gate's numbers only; the gate decision does not read it.
         record["oracle"] = {
             "n_targets": report["n_targets"],
             "oracle_auc": report["auc"]["oracle"],

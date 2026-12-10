@@ -153,7 +153,7 @@ def estimate(
     labelled = load_roster_populations(data_dir)
     default_population = detect_population(data_dir)
 
-    def population(learner_id):
+    def population_of(learner_id):
         """The roster's label for the learner, else the directory's."""
         return labelled.get(str(learner_id), default_population)
 
@@ -162,7 +162,7 @@ def estimate(
         else (course_kt_dir(active_model_file) if active_model_file is not None else None)
     )
     # A course with no learner yet still gets a (default-population) decision.
-    present = {population(learner_id) for learner_id in learner_ids} or {
+    present = {population_of(learner_id) for learner_id in learner_ids} or {
         default_population
     }
     decisions = {
@@ -181,7 +181,7 @@ def estimate(
             course_kt,
             as_of=as_of_iso,
             mapping_version=mapping_version,
-            learner_ids=[lid for lid in learner_ids if population(lid) in deep_populations],
+            learner_ids=[lid for lid in learner_ids if population_of(lid) in deep_populations],
         )
         temperature = (active.get("calibration") or {}).get("temperature")
         if temperature:
@@ -198,13 +198,13 @@ def estimate(
     bkt_learners = [
         learner_id
         for learner_id in learner_ids
-        if population(learner_id) not in deep_populations
+        if population_of(learner_id) not in deep_populations
     ]
     if bkt_learners or not deep_populations:
         catalog = load_kc_catalog(data_dir)
-        for bkt_population in sorted({population(l) for l in bkt_learners} or {default_population}):
+        for bkt_population in sorted({population_of(lid) for lid in bkt_learners} or {default_population}):
             decision = decisions[bkt_population]
-            members = [l for l in bkt_learners if population(l) == bkt_population]
+            members = [lid for lid in bkt_learners if population_of(lid) == bkt_population]
             bkt_states = bkt.estimate_states(
                 events[events["learner_id"].astype(str).isin(members)],
                 catalog,
@@ -226,7 +226,7 @@ def estimate(
         states = states.sort_values("learner_id", kind="mergesort").reset_index(
             drop=True
         )
-    states["source_population"] = states["learner_id"].map(population)
+    states["source_population"] = states["learner_id"].map(population_of)
     states = validate_states(states[KNOWLEDGE_STATE_COLUMNS])
 
     output_dir.mkdir(parents=True, exist_ok=True)

@@ -32,7 +32,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kt_common import (
-    ARTIFACTS_DIR,
     EMB_TYPE,
     DATASET_NAME,
     dataset_artifacts_dir,

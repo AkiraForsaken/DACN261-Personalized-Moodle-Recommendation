@@ -117,3 +117,32 @@ def test_a_refreshed_simulated_learner_who_was_away_gets_the_full_runs_list(work
     pd.testing.assert_frame_equal(
         full, _bundle(run, "recommendations.csv").reset_index(drop=True), check_dtype=False
     )
+
+
+def test_challenge_section_does_not_overwrite_home_unit_of_kcs(workspace):
+    """A late section whose name sorts before 'Unit 1' (e.g. 'Challenge practice'
+    in section 9) must never hijack a KC's home unit in kc_states.csv."""
+    write_course_export(workspace.data)
+    catalog_path = workspace.data / "activity_catalog.csv"
+    topic_map_path = workspace.data / "kc_topic_map.csv"
+    catalog = pd.read_csv(catalog_path)
+    challenge_row = catalog.iloc[0].copy()
+    challenge_row["course_module_id"] = 999
+    challenge_row["section_id"] = 99
+    challenge_row["section_number"] = 9
+    challenge_row["activity_type"] = "quiz"
+    challenge_row["activity_id"] = 999
+    challenge_row["activity_name"] = "Challenge: KC1"
+    challenge_row["topic"] = "Challenge practice"
+    challenge_row["quiz_role"] = "challenge"
+    pd.concat([catalog, pd.DataFrame([challenge_row])], ignore_index=True).to_csv(catalog_path, index=False)
+
+    tmap = pd.read_csv(topic_map_path)
+    extra = pd.DataFrame([{"kc_id": "KC1", "topic": "Challenge practice", "mapping_version": tmap["mapping_version"].iloc[0]}])
+    # Put Challenge practice first alphabetically, matching collector output.
+    pd.concat([extra, tmap], ignore_index=True).sort_values(["kc_id", "topic"]).to_csv(topic_map_path, index=False)
+
+    run_model_stages(workspace, workspace, generated_at=GENERATED)
+    states = _bundle(workspace, "kc_states.csv").set_index(["userid", "kc_id"])
+    assert states.loc[(8, "KC1"), "unit_number"] == 1
+    assert states.loc[(8, "KC1"), "topic"] == "Unit 1: Routines"

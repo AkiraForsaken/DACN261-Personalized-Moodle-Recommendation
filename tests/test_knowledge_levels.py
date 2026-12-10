@@ -32,16 +32,26 @@ def test_level_boundaries(attempts, accuracy, level):
     assert knowledge_level(attempts, accuracy) == level
 
 
-def test_levels_ignore_the_estimator_and_its_predictions():
+def test_levels_follow_kt_predicted_correctness_and_recover_from_early_failures():
+    """With >= 3 answers, KT predicted_correctness drives the level so a learner
+    who failed early (15/26 = 57.7%) but mastered the KC (predicted 0.90) recovers
+    to 'strong' instead of looping in 'weak'."""
+    assert knowledge_level(26, 0.5769, 0.90) == "strong"
+    assert knowledge_level(4, 0.90, 0.45) == "weak"
+    assert knowledge_level(4, 0.50, None) == "weak"  # fallback when prediction absent
+
     rows = pd.DataFrame(
         {"learner_id": ["1"] * 3, "kc_id": ["a", "b", "c"], "attempt_count": [0, 4, 6],
          "observed_accuracy": [None, 0.5, 0.9]}
     )
     bkt = rows.assign(predicted_correctness=[0.6, 0.55, 0.9], estimator_phase=1)
-    akt = rows.assign(predicted_correctness=[0.2, 0.95, 0.1], estimator_phase=3)
-    assert level_counts(bkt, ["learner_id"]).equals(level_counts(akt, ["learner_id"]))
-    counts = level_counts(bkt, ["learner_id"]).iloc[0]
-    assert counts[LEVEL_COUNT_COLUMNS].tolist() == [1, 0, 1, 0, 1]
+    akt = rows.assign(predicted_correctness=[0.2, 0.95, 0.45], estimator_phase=3)
+    bkt_counts = level_counts(bkt, ["learner_id"]).iloc[0]
+    akt_counts = level_counts(akt, ["learner_id"]).iloc[0]
+    # Both have 1 strong, 0 developing, 1 weak, 0 started, 1 not_assessed,
+    # even though b and c swapped levels between estimators.
+    assert bkt_counts[LEVEL_COUNT_COLUMNS].tolist() == [1, 0, 1, 0, 1]
+    assert akt_counts[LEVEL_COUNT_COLUMNS].tolist() == [1, 0, 1, 0, 1]
 
 
 def _build(tmp_path, as_of=None):

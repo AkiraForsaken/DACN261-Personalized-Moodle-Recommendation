@@ -506,7 +506,11 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
     for kc_id, state in learner.kcs.items():
         if state.concern != EVIDENCE_CONCERN or kc_id in covered:
             continue
-        accuracy = state.observed_accuracy if state.observed_accuracy is not None else 1.0
+        score = (
+            state.predicted_correctness
+            if state.predicted_correctness is not None
+            else (state.observed_accuracy if state.observed_accuracy is not None else 1.0)
+        )
         lesson = course.lesson_of_kc.get(kc_id)
         # Low-stakes practice where the course has it, else the check quiz.
         quiz_module = course.practice_of_kc.get(kc_id) or course.quiz_of_kc.get(kc_id)
@@ -516,7 +520,7 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
                     module_id=lesson,
                     reason_code=schemas.REVIEW_WEAK_KC,
                     kc_id=kc_id,
-                    priority=(1, accuracy, _sequence(course, lesson)),
+                    priority=(1, score, _sequence(course, lesson)),
                     evidence=_kc_evidence(kc_id, state),
                 )
             )
@@ -524,8 +528,8 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
             # A check quiz at the retry cap is never offered again as
             # practice: without a separate practice quiz the KC waits.
             best = practice.get(quiz_module)
-            if best is None or accuracy < best[0]:
-                practice[quiz_module] = (accuracy, kc_id, state)
+            if best is None or score < best[0]:
+                practice[quiz_module] = (score, kc_id, state)
     for quiz_module, (accuracy, kc_id, state) in practice.items():
         candidates.append(
             Candidate(
@@ -606,31 +610,73 @@ def placed_out(learner, course, kc_id):
 
 
 def challenge_candidates(learner, course, max_challenge=config.MAX_CHALLENGE):
-    """Harder practice for KCs the learner has shown to be strong in.
+    """Harder practice for KCs the learner has just shown to be strong in.
 
-    A KC qualifies with at least ``CHALLENGE_MIN_ANSWERS`` answers at
-    ``CHALLENGE_MIN_ACCURACY`` or more, its check quiz passed, and a challenge
-    quiz the learner has not attempted. The KC whose check was passed most
-    recently comes first (it is fresh in mind).
+    A KC qualifies with at least ``CHALLENGE_MIN_ANSWERS`` answers at estimated
+    understanding ``CHALLENGE_MIN_ACCURACY`` or more, its check quiz passed, and
+    a challenge quiz the learner has not attempted. To avoid resurfacing stale
+    challenges once the learner moves on, a challenge expires as soon as the
+    learner touches any activity belonging to another topic (lesson, practice,
+    check, or placement) after that check quiz was finished.
     """
+    latest_check_time = max(
+        (
+            act.last_attempt
+            for mid, act in learner.activities.items()
+            if course.is_check_quiz(mid) and act.last_attempt is not None
+        ),
+        default=None,
+    )
+    activity_times = []
+    for mid, act in learner.activities.items():
+        stamps = [t for t in (act.last_attempt, act.last_viewed) if t is not None]
+        if stamps:
+            activity_times.append((mid, max(stamps)))
     picks = []
     for kc_id, challenge in course.challenge_of_kc.items():
         state = learner.kcs.get(kc_id)
         check = course.quiz_of_kc.get(kc_id)
+        mastery = (
+            None
+            if state is None
+            else (
+                state.predicted_correctness
+                if state.predicted_correctness is not None
+                else state.observed_accuracy
+            )
+        )
+        check_state = None if check is None else learner.activity(check)
         if (
             state is None
             or state.attempts < config.CHALLENGE_MIN_ANSWERS
-            or state.observed_accuracy is None
-            or state.observed_accuracy < config.CHALLENGE_MIN_ACCURACY
+            or mastery is None
+            or mastery < config.CHALLENGE_MIN_ACCURACY
             or check is None
-            or learner.activity(check) is None
-            or learner.activity(check).status != "passed"
+            or check_state is None
+            or check_state.status != "passed"
         ):
             continue
         done = learner.activity(challenge)
         if done is not None and (done.attempt_count or done.done):
             continue
-        picks.append((learner.activity(check).last_attempt or 0, kc_id, challenge, state))
+        check_time = check_state.last_attempt
+        if check_time is None:
+            if latest_check_time is not None:
+                continue
+        else:
+            own_modules = {
+                mid
+                for mid in (
+                    course.lesson_of_kc.get(kc_id),
+                    course.practice_of_kc.get(kc_id),
+                    check,
+                    challenge,
+                )
+                if mid is not None
+            }
+            if any(ts > check_time for mid, ts in activity_times if mid not in own_modules):
+                continue
+        picks.append((check_time or 0, kc_id, challenge, state))
     picks.sort(key=lambda pick: (-pick[0], pick[1]))
     return [
         Candidate(
