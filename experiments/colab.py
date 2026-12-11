@@ -176,3 +176,24 @@ def save_to_drive(folder: str | Path, name: str | None = None) -> Path | None:
                 zf.write(path, path.resolve().relative_to(base).as_posix())
     print(f"Saved {folder} to {target} ({target.stat().st_size / 1e6:.0f} MB)")
     return target
+
+
+def unassign_runtime(delay_seconds: int = 5, enabled: bool = True) -> bool:
+    """Release the Google Colab runtime so compute units are not wasted after Run All.
+
+    No-op outside Google Colab (or when ``enabled=False``). Waits briefly and
+    flushes I/O so Drive writes and cell outputs finish syncing first.
+    """
+    if not enabled or not in_colab():
+        return False
+    print(f"Run complete — releasing Google Colab runtime in {delay_seconds}s ...", flush=True)
+    try:
+        os.sync()
+    except OSError:
+        pass
+    if delay_seconds > 0:
+        time.sleep(delay_seconds)
+    from google.colab import runtime  # type: ignore
+
+    runtime.unassign()
+    return True
