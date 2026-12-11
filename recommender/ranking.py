@@ -3,9 +3,11 @@
 The list has a fixed shape instead of one global score:
 
     1. up to MAX_REMEDIATION remediation items, failed-quiz items first, then
-       the lowest observed accuracy;
+       the lowest KT estimated understanding (falling back to observed
+       accuracy);
     2. the lessons to prepare for the upcoming quiz (at most MAX_PREPARE);
-    3. the next activities in course order, to fill the list.
+    3. the next activities in course order, to fill the list (with any fresh
+       challenge quiz placed right after the first onward activity).
 
 One slot is always reserved for a forward item when one exists. A learner with
 many weak KCs therefore still sees a way forward, the list is never empty
@@ -16,7 +18,7 @@ the rule that put it there. An activity appears once: its most specific reason
 
 from dataclasses import replace
 
-from . import config, schemas
+from . import schemas
 
 
 def place_challenges(remediation, forward):

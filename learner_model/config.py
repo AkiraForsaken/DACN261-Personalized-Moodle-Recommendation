@@ -27,13 +27,14 @@ UNVERSIONED_MAPPING = "unversioned"
 
 # These are auditable screening thresholds, not calibrated mastery cutoffs.
 LOW_PREDICTED_CORRECTNESS = 0.60
-# Reserved for future advancement/ranking use. It is deliberately
-# NOT used by weak-area classification: a high prediction is not verified mastery.
+# Used by knowledge_levels.py as the "strong" cutoff once a learner has at
+# least MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN direct answers (not used by
+# weak-area screening, and never promotes fewer attempts to "strong").
 HIGH_PREDICTED_CORRECTNESS = 0.80
 MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN = 3
+# Written to build_manifest.json and read by the recommender as the fallback
+# cutoff for selecting weak KCs of a failed quiz.
 LOW_OBSERVED_ACCURACY = 0.60
-# Knowledge levels (knowledge_levels.py) for the teacher's charts: with at
-# least MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN answers, accuracy at or above this is
-# "strong", between LOW_OBSERVED_ACCURACY and this "developing". Display
-# categories over observed answers, not calibrated mastery cutoffs.
+# Retained for compatibility; knowledge_levels.py uses HIGH_PREDICTED_CORRECTNESS
+# over KT predicted_correctness (falling back to observed_accuracy).
 STRONG_OBSERVED_ACCURACY = 0.80

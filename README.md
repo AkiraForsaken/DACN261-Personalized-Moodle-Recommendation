@@ -122,8 +122,9 @@ The learner model joins the knowledge states with the activity logs into one
 profile per enrolled learner:
 
 - **knowledge**: per-KC estimate and a **knowledge level** (not assessed,
-  started, weak, developing, strong) computed from the learner's own answers
-  only;
+  started, weak, developing, strong) driven by the KT estimate (predicted
+  correctness, falling back to observed accuracy) once enough direct answers
+  exist;
 - **skills and dimensions**: the same per unit × dimension and per dimension;
 - **weak areas**: KCs of concern, each marked as based on answers or on a
   prediction;

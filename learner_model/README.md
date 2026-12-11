@@ -13,7 +13,7 @@ the teacher pages read. No benchmark dataset is an input.
 | Component | Answers the question | Main output |
 | --- | --- | --- |
 | knowledge | how likely is a correct answer on each KC, and on what evidence? | `learner_kc_state.csv` |
-| knowledge levels | what do the learner's own answers say per KC? | `knowledge_level` in `weak_areas.csv` |
+| knowledge levels | mastery display category per KC from the KT estimate once enough direct answers exist | `knowledge_level` in `weak_areas.csv` |
 | skills / dimensions | how does the learner do per unit x dimension, and per dimension? | `learner_skill_summary.csv`, `learner_dimension_summary.csv` |
 | weak areas | which KCs are a concern, and is that based on answers or on a prediction? | `weak_areas.csv` |
 | activity state | which quizzes are passed or failed, which lessons were viewed, when? | `learner_activity_state.csv` |
@@ -60,22 +60,25 @@ See [the data contract](docs/learner_model_data_contract.md),
 ## Knowledge levels and quiz history
 
 Each learner x KC also gets a **knowledge level** (`knowledge_levels.py`,
-column `knowledge_level` of `weak_areas.csv`), from the learner's answers only:
+column `knowledge_level` of `weak_areas.csv`), driven by the knowledge-tracing
+model's `predicted_correctness` once enough direct answers exist (falling back
+to `observed_accuracy` only when no prediction is available):
 
-| Level          | Rule                                                               |
-| -------------- | ------------------------------------------------------------------ |
-| `not_assessed` | no answer                                                          |
-| `started`      | 1-2 answers: too few to judge                                      |
-| `weak`         | >= 3 answers, accuracy < 0.60 (exactly the evidence-based concern) |
-| `developing`   | >= 3 answers, 0.60 <= accuracy < 0.80                              |
-| `strong`       | >= 3 answers, accuracy >= 0.80                                     |
+| Level          | Rule                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------- |
+| `not_assessed` | no answer                                                                               |
+| `started`      | 1-2 answers: too few to judge                                                           |
+| `weak`         | >= 3 answers, `predicted_correctness` < 0.60 (matches `evidence_based_concern`)         |
+| `developing`   | >= 3 answers, 0.60 <= `predicted_correctness` < 0.80                                    |
+| `strong`       | >= 3 answers, `predicted_correctness` >= 0.80                                           |
 
-It ignores predictions, so it means the same under BKT and the deep model.
-Skill and dimension summaries carry the number of KCs per level, and
-`learner_quiz_attempts.csv` lists every finished quiz attempt before the
-cutoff (score, pass mark, passed). These feed the teacher's charts. The
-thresholds are configuration (`config.py`), not calibrated: the levels are
-display categories, not mastery.
+Using the sequential KT estimate instead of lifetime cumulative accuracy lets a
+learner who struggled early and later mastered the KC recover cleanly instead
+of staying below a lifetime ratio. Skill and dimension summaries carry the
+number of KCs per level, and `learner_quiz_attempts.csv` lists every finished
+quiz attempt before the cutoff (score, pass mark, passed). These feed the
+teacher's charts. The thresholds are configuration (`config.py`), not
+calibrated: the levels are display categories, not mastery.
 
 ## Placement
 

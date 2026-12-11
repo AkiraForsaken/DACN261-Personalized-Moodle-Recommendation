@@ -27,9 +27,10 @@ MAX_REMEDIATION = 3
 MAX_PREPARE = 2
 
 # --- thresholds --------------------------------------------------------------
-# A KC of a failed quiz counts as weak below this observed accuracy. The
-# learner model's own threshold (build_manifest.json) is used when present, so
-# the recommender and the weak-area screen never disagree; this is the fallback.
+# A KC of a failed quiz counts as weak below this observed accuracy. Loaded
+# from build_manifest.json (low_observed_accuracy_threshold) when present,
+# matching the 0.60 cutoff used by the learner model's weak-area screen; this
+# is the fallback.
 LOW_OBSERVED_ACCURACY = 0.60
 
 # --- failing a quiz ------------------------------------------------------------
@@ -59,11 +60,14 @@ ABSENCE_DAYS = 7
 
 # --- challenge (layout kc: one challenge quiz per KC) ----------------------------
 # A KC counts as strong enough for harder practice with at least this many
-# answers at this observed accuracy, and its check quiz passed. The accuracy
-# matches the learner model's "strong" level (learner_model.config).
+# answers at this KT estimated understanding (predicted_correctness, falling
+# back to observed_accuracy), and its check quiz passed. The threshold matches
+# HIGH_PREDICTED_CORRECTNESS (the learner model's "strong" level).
 CHALLENGE_MIN_ANSWERS = 5
 CHALLENGE_MIN_ACCURACY = 0.80
-# At most this many challenge items per list; they compete for forward slots.
+# At most this many challenge items per list; placed right after the first
+# onward course activity (ranking.place_challenges) and expired once another
+# topic is touched.
 MAX_CHALLENGE = 1
 
 # --- unit placement (layout kc) -------------------------------------------------

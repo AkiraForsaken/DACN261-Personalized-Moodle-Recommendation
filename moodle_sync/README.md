@@ -66,7 +66,7 @@ python moodle-sync.py refresh --course <id> --learners 7,12   # refresh named le
    | continue, start, prepare                                        | the activity's completion is no longer incomplete | completion API |
    | `retry_quiz`                                                    | the quiz is passed                                | completion API |
    | `review_weak_kc`, `revise_before_retry`, `revisit_prerequisite` | the lesson was viewed since                       | standard log   |
-   | `practice_weak_kc`, `challenge_strong_kc`                       | a quiz attempt was finished since                 | quiz attempts  |
+   | `practice_weak_kc`, `practice_before_retry`, `challenge_strong_kc`, `refresh_after_absence` | a quiz attempt was finished since | quiz attempts  |
 
    "Since" is the learner's refresh, or for a row of an activated failure
    branch the failing attempt. A quiz failed since the refresh (completion
@@ -74,9 +74,11 @@ python moodle-sync.py refresh --course <id> --learners 7,12   # refresh named le
    ahead of everything else (see recommender/README.md, "Failure branches").
 
    The slot rules (at most 3 remediation items, one forward item kept, prepare
-   lessons never take the last slot) are the recommender's: PHP
-   `recommendation_window::select` and Python `recommender.ranking.window` are
-   both tested against `tests/fixtures/recommendation_window.json`. If nothing
+   lessons never take the last slot, and any fresh `challenge_strong_kc` item
+   expires once the learner finishes any other queue activity) are the
+   recommender's: PHP `recommendation_window::select` and Python
+   `recommender.ranking.window` are both tested against
+   `tests/fixtures/recommendation_window.json`. If nothing
    is left, the block shows the next unfinished activity of the course; it is
    empty only when the course is complete.
 
@@ -163,7 +165,9 @@ are not in the course (a bundle made before a course rebuild).
     learner's view plus the comparison with learners of the same population,
     the evidence behind each level and estimate, and the unit × skill map.
 
-Knowledge levels come from answers only (`learner_model/knowledge_levels.py`).
+Knowledge levels come from the KT estimate (`predicted_correctness`, falling
+back to `observed_accuracy` when no prediction is available) once at least 3
+direct answers exist (`learner_model/knowledge_levels.py`).
 Chart colours were checked for colour-vision deficiency and contrast, and
 every level is also printed as text (`classes/output/knowledge_display.php`).
 

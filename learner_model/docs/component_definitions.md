@@ -10,26 +10,33 @@ aggregate through the course's KC catalog and topic links
 
 ## Weak areas
 
-Weak-area screening is KC-level and keeps prediction and evidence separate.
-Rules, first match wins:
+Weak-area screening is KC-level and uses the sequential KT estimate
+(`predicted_correctness`, falling back to `observed_accuracy` only when no
+prediction is available), while keeping direct-evidence and early-prediction
+concerns separate. Rules, first match wins:
 
-1. At least `MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN` (3) direct attempts and observed
-   accuracy below `LOW_OBSERVED_ACCURACY` -> `evidence_based_concern`.
-2. Same attempts, accuracy not low -> `no_current_concern` (direct evidence
-   overrides a low prediction).
-3. No attempts and a default-BKT (cold-start) estimate -> `insufficient_evidence`. The value is
-   the fixed prior shared by every new learner, so it is never a concern.
-4. Fewer than 3 attempts and predicted correctness below
-   `LOW_PREDICTED_CORRECTNESS` -> `prediction_based_concern` (a model signal,
-   not verified difficulty and not low mastery).
+1. At least `MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN` (3) direct attempts and
+   `predicted_correctness` (fallback `observed_accuracy`) below
+   `LOW_PREDICTED_CORRECTNESS` (0.60) -> `evidence_based_concern`.
+2. Same attempts, `predicted_correctness` (fallback `observed_accuracy`) at or
+   above `LOW_PREDICTED_CORRECTNESS` -> `no_current_concern` (so a learner who
+   struggled early and later mastered the KC recovers cleanly instead of
+   remaining trapped below a lifetime accuracy ratio).
+3. No attempts and a shared cold-start prior (stages 1–2, or a learner with no
+   answers anywhere in the course) -> `insufficient_evidence`. The value is
+   shared by every new learner, so it is never a concern.
+4. Fewer than 3 attempts and `predicted_correctness` below
+   `LOW_PREDICTED_CORRECTNESS` -> `prediction_based_concern` (an early model
+   signal with limited direct evidence, not verified difficulty).
 5. Otherwise -> `insufficient_evidence`.
 
-A high prediction is never promoted to a mastery label, and a cold-start KC can
-never be an evidence-based concern. `HIGH_PREDICTED_CORRECTNESS` is reserved for
-future advancement/ranking use and is not used here. `weak_areas.csv` holds one
-row per learner-KC (including non-concerns, for accounting): filter on
-`concern_status`. Thresholds are auditable configuration choices, not
-empirically optimized cutoffs.
+A cold-start KC can never be an evidence-based concern or a `strong` knowledge
+level. `HIGH_PREDICTED_CORRECTNESS` (0.80) is used by `knowledge_levels.py`
+for the `strong` display category once at least 3 direct attempts exist, and is
+not used by weak-area screening. `weak_areas.csv` holds one row per learner-KC
+(including non-concerns, for accounting): filter on `concern_status`.
+Thresholds are auditable configuration choices, not empirically optimized
+cutoffs.
 
 ## Behavior
 

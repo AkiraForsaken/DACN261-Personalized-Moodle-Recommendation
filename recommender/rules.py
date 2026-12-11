@@ -53,10 +53,13 @@ Forward (the learner's way through the course)
     continue_course               next activity in course order from the
                                   learner's current unit
     start_course                  the learner has done nothing yet
-    challenge_strong_kc           a KC with enough answers at high accuracy
-                                  whose check is passed: its challenge quiz
-                                  (harder pool questions), second in the
-                                  forward items, at most config.MAX_CHALLENGE
+    challenge_strong_kc           a KC with enough answers at high KT estimated
+                                  understanding (predicted correctness, falling
+                                  back to observed accuracy) whose check is
+                                  passed and still fresh (no other topic touched
+                                  since): its challenge quiz (harder pool
+                                  questions), placed right after the first
+                                  onward activity, at most config.MAX_CHALLENGE
 
     Quiz roles (layout kc): only check quizzes are "the upcoming quiz"; a
     KC's practice quiz drops out of course order once its check is passed; a

@@ -46,8 +46,8 @@ The system gives the most precise feedback when every activity concerns one
 KC: per KC a lesson, a practice quiz (random questions from the KC's pool, no
 pass mark), a check quiz holding only that KC's questions, and optionally a
 challenge quiz of hard questions. Two multi-KC quizzes per unit are
-deliberate: a check-in before teaching (one question per KC of the unit) and
-a review of earlier KCs.
+deliberate: a placement quiz before teaching (or a check-in in courses that use
+check-ins) and, from unit 2, a review of earlier KCs.
 
 Knowledge tracing works per question in any layout, because every question
 has exactly one KC; the layout changes the quiz-level signals. In a quiz that

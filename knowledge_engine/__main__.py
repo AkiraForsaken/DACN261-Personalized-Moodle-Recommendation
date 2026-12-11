@@ -1,4 +1,4 @@
-"""Command line: python -m knowledge_engine <simulate|status|estimate|train>."""
+"""Command line: python -m knowledge_engine <simulate|status|estimate|train|oracle>."""
 
 import argparse
 import json

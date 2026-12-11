@@ -53,7 +53,7 @@ from another export (after a course rebuild every course-module id changes).
 | `revisit_prerequisite` | a quiz was failed again although a weak KC's lesson was read between the last two attempts | up to 2 lessons of the same dimension in earlier units, weak or not assessed, nearest unit first | evidence |
 | `review_weak_kc` | evidence-based concern on a KC outside a failed quiz; lesson not read since the last answer | lesson | evidence |
 | `practice_weak_kc` | same, lesson read since | the KC's practice quiz (layout kc), else its check quiz | evidence |
-| `refresh_after_absence` (1.4.0) | the learner has been away at least `ABSENCE_DAYS` (7) days, measured at the list's reference time (the cutoff in the replay; else, for real learners, the time of the build, and for simulated learners the latest activity of the simulated learners in the export, so a real learner active today changes nothing for them; a per-learner refresh reuses the full run's `reference_times`, so it measures absence as the full run does) | the practice quiz (else check quiz) of the KC answered most recently, first in the list | evidence (the learner's own activity record) |
+| `refresh_after_absence` | the learner has been away at least `ABSENCE_DAYS` (7) days, measured at the list's reference time (the cutoff in the replay; else, for real learners, the time of the build, and for simulated learners the latest activity of the simulated learners in the export, so a real learner active today changes nothing for them; a per-learner refresh reuses the full run's `reference_times`, so it measures absence as the full run does) | the practice quiz (else check quiz) of the KC answered most recently, first in the list | evidence (the learner's own activity record) |
 | `challenge_strong_kc` | a KC with at least 5 answers at estimated understanding 0.80 or more, its check passed, its challenge quiz never attempted, and still fresh (no activity belonging to another topic touched after that check quiz; at most 1) | the KC's challenge quiz (hard pool questions), placed right after the first onward course item (`ranking.place_challenges`), and expired in `window` / `recommendation_window.php` as soon as the learner moves on to another activity | evidence |
 | `prepare_predicted_difficulty` | prediction-based concern on a KC of the quiz the learner is about to take; lesson not read | lesson | prediction |
 | `take_placement` | the learner's course order reaches a unit whose placement quiz (`PLACEMENT-U<n>`) they have not attempted | that placement quiz, as the last forward item (Moodle keeps the rest of the unit closed until it is complete) | course order |
@@ -95,9 +95,9 @@ harder quiz as for anyone. Partial and not-shown KCs keep the full path, and
 lessons stay open in Moodle. Once the KC's check has an attempt, the check
 result replaces the placement as the evidence that counts (a failed check sends
 the learner back through `revise_before_retry`). The two-answer threshold is a
-design choice, not a calibrated mastery estimate. The replay's course-12 data
-predates the placement quizzes, so the placement rules are not part of the
-replayed numbers.
+design choice, not a calibrated mastery estimate. In the offline replay on a
+course with placement quizzes, both the rules and the baselines respect the
+placement lock.
 
 **Quiz roles (layout kc).** A KC's quiz (`quiz_of_kc`: retry, contingency,
 "is the KC checked?") is always a **check** quiz; practice and challenge
@@ -120,7 +120,7 @@ it for one more retry. The precomputed branch of a failure that would reach
 the cap has no retry row and puts the earlier-unit lessons first, as the list
 after that failure does. The manifest counts `learners_at_retry_cap`.
 
-**Stuck early, without gain (1.4.0).** A check quiz also counts as stuck after
+**Stuck early, without gain.** A check quiz also counts as stuck after
 `STUCK_NO_GAIN_FAILS` (2) failures in a row when a lesson of its KCs was reread
 between the last two attempts and the score did not rise
 (`rules.spinning_without_gain`): rereading did not help, so retrying the same
@@ -172,9 +172,11 @@ when viewed after the failing attempt, the retry when the quiz is passed.
 
 The top 5 has a fixed shape (`ranking.py`), not a global score:
 
-1. up to 3 remediation items: failed-quiz items first, then lowest accuracy;
+1. up to 3 remediation items: failed-quiz items first, then lowest KT estimated
+   understanding (falling back to observed accuracy);
 2. up to 2 `prepare` lessons;
-3. the next activities in course order.
+3. the next activities in course order, with a fresh challenge quiz placed
+   right after the first onward activity.
 
 One slot is always kept for a way forward, so a learner with many weak KCs is
 not trapped in remediation and the list is empty only when the course has no
