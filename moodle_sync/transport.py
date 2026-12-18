@@ -1,14 +1,10 @@
 """How a bundle reaches Moodle.
 
-    DockerTransport      the local moodle-docker instance: docker cp + the
-                         plugin's CLI import (engine and Moodle on one machine)
-    WebServiceTransport  a Moodle on another server: upload + an external
-                         function of local_microlearning (not built yet; see
-                         moodle_sync/README.md, "Deployment")
+    DockerTransport  the local moodle-docker instance: docker cp + the
+                     plugin's CLI import (engine and Moodle on one machine)
 
-Both import either kind of bundle; the plugin reads the kind from the
-manifest. ``push`` returns the plugin's result (what was imported, which
-learners were updated or skipped, how many refresh requests it answered).
+``push`` returns the plugin's result (what was imported, which learners were
+updated or skipped, how many refresh requests it answered).
 """
 
 import json
@@ -89,22 +85,7 @@ class DockerTransport:
         return {}
 
 
-class WebServiceTransport:
-    """A Moodle on another server (deployment; not implemented yet)."""
-
-    name = "webservice"
-
-    def __init__(self, url=None, token=None):
-        self.url, self.token = url, token
-
-    def push(self, bundle_dir, course_id):
-        raise TransportError(
-            "The web-service transport is not built yet (plan step 9). Run the engine "
-            "next to the Moodle containers and use --transport docker."
-        )
-
-
-TRANSPORTS = {"docker": DockerTransport, "webservice": WebServiceTransport}
+TRANSPORTS = {"docker": DockerTransport}
 
 
 def make_transport(name="docker"):

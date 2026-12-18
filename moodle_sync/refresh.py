@@ -2,6 +2,7 @@
 
     refresh_learners  collector --learners -> model stages (learner_update) -> push
     full_run          collector            -> model stages (snapshot)       -> push
+    run_model_stages  knowledge_engine -> learner_model -> recommender -> bundle
 
 The collector runs here (it needs the MariaDB driver, .venv); the model stages
 run as ``python -m moodle_sync stages`` in the PyTorch environment
@@ -20,10 +21,57 @@ from pathlib import Path
 
 from course_workspace import PROJECT_ROOT
 
-from .bundle import KIND_LEARNER_UPDATE, KIND_SNAPSHOT
+from .bundle import KIND_LEARNER_UPDATE, KIND_SNAPSHOT, build_bundle
 
 DEFAULT_MODEL_PYTHON = PROJECT_ROOT / ".venv-kt" / "bin" / "python"
 KEEP_REFRESH_RUNS = 20
+
+
+def cohort_clock(workspace):
+    """The ``reference_times`` of the course's last full run ({} without one)."""
+    from recommender import config as recommender_config
+
+    path = Path(workspace.recommendations) / recommender_config.MANIFEST_FILE
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8")).get("reference_times") or {}
+
+
+def run_model_stages(layout, workspace, kind=KIND_SNAPSHOT, generated_at=None):
+    """Estimate, build profiles, recommend and bundle the export in ``layout.data``.
+
+    Returns the bundle manifest. ``workspace`` supplies the course-level
+    estimator decision and model; ``layout`` is where this run reads and writes.
+    """
+    from knowledge_engine.estimate import estimate
+    from learner_model.builder import build_complete_learner_model
+    from recommender.generate import generate
+
+    data = Path(layout.data)
+    if not (data / "learner_roster.csv").is_file():
+        raise FileNotFoundError(f"No collector export in {data}")
+    estimate(
+        data,
+        layout.knowledge_states,
+        active_model_file=workspace.active_model_file,
+        kt_dir=workspace.kt,
+        inference_timestamp=generated_at,
+    )
+    build_complete_learner_model(
+        data_dir=data,
+        output_dir=layout.learner_model,
+        knowledge_state_file=layout.knowledge_state_file,
+        generated_at=generated_at,
+    )
+    generate(
+        layout.learner_model, data, layout.recommendations, generated_at=generated_at,
+        # A refresh holds a few learners: each population keeps the "now" of
+        # the full run, so absence is measured as the full run measures it.
+        cohort_clock=cohort_clock(workspace) if kind == KIND_LEARNER_UPDATE else None,
+    )
+    return build_bundle(
+        layout.learner_model, layout.recommendations, data, layout.bundle, kind
+    )
 
 
 def model_python(path=None):

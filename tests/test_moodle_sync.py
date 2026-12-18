@@ -7,7 +7,7 @@ import pytest
 
 from course_workspace import CourseWorkspace
 from moodle_sync.bundle import KIND_LEARNER_UPDATE, build_bundle
-from moodle_sync.pipeline import run_model_stages
+from moodle_sync.refresh import run_model_stages
 from tests.course_fixture import COURSE_ID, HISTORIES, T0, write_course_export
 
 GENERATED = "2026-11-18T00:00:00+00:00"

@@ -49,7 +49,7 @@ def main(argv=None):
         )
         if name == "push":
             command.add_argument(
-                "--transport", default="docker", choices=["docker", "webservice"]
+                "--transport", default="docker", choices=["docker"]
             )
 
     stages = commands.add_parser("stages", help="model stages for one run folder")
@@ -74,7 +74,7 @@ def main(argv=None):
         help="comma-separated Moodle user ids",
     )
     refresh.add_argument(
-        "--transport", default="docker", choices=["docker", "webservice"]
+        "--transport", default="docker", choices=["docker"]
     )
     refresh.add_argument(
         "--model-python", help="interpreter for the model stages (default .venv-kt)"
@@ -92,7 +92,7 @@ def main(argv=None):
         "--once", action="store_true", help="one poll, then exit (for cron)"
     )
     worker.add_argument(
-        "--transport", default="docker", choices=["docker", "webservice"]
+        "--transport", default="docker", choices=["docker"]
     )
     worker.add_argument(
         "--model-python", help="interpreter for the model stages (default .venv-kt)"
@@ -130,7 +130,7 @@ def _locked_command(args, workspace):
 
             make_transport(args.transport).push(bundle_dir, manifest["course_id"])
     elif args.command == "stages":
-        from .pipeline import run_model_stages
+        from .refresh import run_model_stages
 
         layout = RunLayout(args.run_dir) if args.run_dir else workspace
         manifest = run_model_stages(layout, workspace, args.kind)
