@@ -15,8 +15,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from course_workspace import REAL_POPULATION
-
 from . import baselines, config, schemas
 from .inputs import load_inputs
 from .ranking import group_of, order_queue, place_challenges, select
@@ -42,53 +40,8 @@ PERSONALISED_BASES = (schemas.BASIS_EVIDENCE, schemas.BASIS_PREDICTION)
 
 
 def reference_time(inputs, population=None):
-    """Unix seconds the list is made for.
-
-    The build's as-of cutoff when there is one (the replay). Otherwise, for
-    real learners, the time the learner-model build was made: their "now" is
-    the clock, so a learner (or a whole class) back after a break is measured
-    against today, not against their own last activity. For simulated
-    learners, the latest activity of the simulated learners in the export: a
-    backdated cohort has its own "now", so a real learner working today does
-    not make every simulated learner look away. Without a cutoff, the
-    ``cohort_clock`` of the last full run is a floor: a per-learner refresh of
-    one simulated learner is measured against its cohort's latest activity,
-    as in the full run, not against its own. Cached on the inputs per
-    population.
-    """
-    cache = getattr(inputs, "_reference_times", None)
-    if cache is None:
-        cache = {}
-        try:
-            inputs._reference_times = cache
-        except AttributeError:
-            pass
-    if population in cache:
-        return cache[population]
-    import pandas as pd
-
-    value = None
-    if inputs.as_of:
-        stamp = pd.to_datetime(inputs.as_of, utc=True, errors="coerce")
-        if not pd.isna(stamp):
-            value = stamp.timestamp()
-    if value is None and population == REAL_POPULATION and getattr(inputs, "generated_at", None):
-        stamp = pd.to_datetime(inputs.generated_at, utc=True, errors="coerce")
-        if not pd.isna(stamp):
-            value = stamp.timestamp()
-    if value is None:
-        times = [
-            learner.last_active
-            for learner in inputs.learners.values()
-            if learner.last_active is not None
-            and (population is None or learner.population == population)
-        ]
-        value = max(times) if times else None
-    floor = None if inputs.as_of else inputs.cohort_clock.get(population)
-    if floor is not None and (value is None or floor > value):
-        value = floor
-    cache[population] = value
-    return value
+    """Unix seconds the list is made for (delegates to ``RecommenderInputs.reference_time``)."""
+    return inputs.reference_time(population)
 
 
 def recommend(

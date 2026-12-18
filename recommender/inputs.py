@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from course_workspace import REAL_POPULATION
 from course_workspace.snapshot import sha256_file
 
 from . import config
@@ -144,8 +145,49 @@ class RecommenderInputs:
     generated_at: str | None = None
     # {population: Unix seconds} the course's last full run measured each
     # population against. A per-learner refresh holds one learner, so it never
-    # measures a population before that (generate.reference_time).
+    # measures a population before that (reference_time).
     cohort_clock: dict = field(default_factory=dict)
+    _reference_times: dict = field(default_factory=dict, init=False, repr=False)
+
+    def reference_time(self, population=None):
+        """Unix seconds the list is made for.
+
+        The build's as-of cutoff when there is one (the replay). Otherwise, for
+        real learners, the time the learner-model build was made: their "now" is
+        the clock, so a learner (or a whole class) back after a break is measured
+        against today, not against their own last activity. For simulated
+        learners, the latest activity of the simulated learners in the export: a
+        backdated cohort has its own "now", so a real learner working today does
+        not make every simulated learner look away. Without a cutoff, the
+        ``cohort_clock`` of the last full run is a floor: a per-learner refresh of
+        one simulated learner is measured against its cohort's latest activity,
+        as in the full run, not against its own.
+        """
+        if population in self._reference_times:
+            return self._reference_times[population]
+
+        value = None
+        if self.as_of:
+            stamp = pd.to_datetime(self.as_of, utc=True, errors="coerce")
+            if not pd.isna(stamp):
+                value = stamp.timestamp()
+        if value is None and population == REAL_POPULATION and self.generated_at:
+            stamp = pd.to_datetime(self.generated_at, utc=True, errors="coerce")
+            if not pd.isna(stamp):
+                value = stamp.timestamp()
+        if value is None:
+            times = [
+                learner.last_active
+                for learner in self.learners.values()
+                if learner.last_active is not None
+                and (population is None or learner.population == population)
+            ]
+            value = max(times) if times else None
+        floor = None if self.as_of else self.cohort_clock.get(population)
+        if floor is not None and (value is None or floor > value):
+            value = floor
+        self._reference_times[population] = value
+        return value
 
 
 def _read(path, **kwargs):
