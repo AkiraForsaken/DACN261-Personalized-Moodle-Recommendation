@@ -12,12 +12,17 @@ the profile is still built; with it, a learner who has answered nothing has a
 """
 
 import argparse
-import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+
+from course_workspace.snapshot import (  # noqa: F401 (re-exported)
+    detect_population,
+    roster_populations,
+    sha256_file,
+)
 
 from .activity_state import (
     ACTIVITY_STATUSES,
@@ -75,14 +80,6 @@ OPTIONAL_INPUT_FILES = {
 }
 
 
-def _sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _with_population(frame, population_of):
     """Label every row with its learner's population (``population_of(id)``)."""
     result = frame.copy()
@@ -95,33 +92,6 @@ def _with_population(frame, population_of):
     else:
         result.insert(0, "source_population", values)
     return result
-
-
-def detect_population(data_dir):
-    """Population of a learner the roster does not label.
-
-    A directory holding a simulation manifest contains simulated learners, so
-    an unlabelled learner in it is never reported as real Moodle data.
-    """
-    if (Path(data_dir) / SIMULATION_MANIFEST_NAME).is_file():
-        return SIMULATED_POPULATION
-    return MOODLE_POPULATION
-
-
-def roster_populations(roster):
-    """``{learner_id: population}`` from the roster's ``is_simulated`` column.
-
-    The collector labels each learner there, so a real learner enrolled next
-    to simulated ones stays ``moodle_collector``. A roster without the column
-    labels nobody and ``detect_population`` applies.
-    """
-    if roster.empty or not {"learner_id", "is_simulated"} <= set(roster.columns):
-        return {}
-    flags = pd.to_numeric(roster["is_simulated"], errors="coerce")
-    if flags.isna().any() or not flags.isin([0, 1]).all():
-        raise ValueError("Learner roster: is_simulated must be 0 or 1 on every row")
-    labels = flags.map({1: SIMULATED_POPULATION, 0: MOODLE_POPULATION})
-    return dict(zip(roster["learner_id"].astype(str), labels))
 
 
 def _read_optional(path, **kwargs):
@@ -758,7 +728,7 @@ def build_complete_learner_model(
         "learner_count": len(profiles),
         "components": components,
         "inputs": {
-            name: {"path": str(path), "sha256": _sha256(path)}
+            name: {"path": str(path), "sha256": sha256_file(path)}
             for name, path in sorted(input_files.items())
         },
         "knowledge_provenance": (

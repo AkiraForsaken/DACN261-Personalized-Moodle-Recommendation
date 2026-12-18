@@ -24,12 +24,13 @@ longer exist. The learner model recorded the SHA-256 of the collector files it
 was built from, so this module checks them and refuses a mismatch.
 """
 
-import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
+
+from course_workspace.snapshot import sha256_file
 
 from . import config
 from .course import build_course_graph
@@ -145,14 +146,6 @@ class RecommenderInputs:
     # population against. A per-learner refresh holds one learner, so it never
     # measures a population before that (generate.reference_time).
     cohort_clock: dict = field(default_factory=dict)
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _read(path, **kwargs):

@@ -1,10 +1,17 @@
 """Read the collector-format inputs the knowledge engine needs."""
 
-import hashlib
 import json
 from pathlib import Path
 
 import pandas as pd
+
+from course_workspace.snapshot import (  # noqa: F401 (re-exported)
+    ROSTER_FILE,
+    cohort_label,
+    detect_population,
+    load_roster_populations,
+    sha256_file,
+)
 
 from .config import (
     MIXED_COHORT,
@@ -14,7 +21,6 @@ from .config import (
 )
 
 ANSWER_EVENTS_FILE = "question_answer_events.csv"
-ROSTER_FILE = "learner_roster.csv"
 KC_CATALOG_FILE = "kc_catalog.csv"
 QUESTION_KC_MAP_FILE = "moodle_question_kc_map.csv"
 
@@ -28,14 +34,6 @@ EVENT_COLUMNS = [
     "timestamp",
     "correct",
 ]
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def normalize_as_of(as_of):
@@ -53,59 +51,6 @@ def normalize_as_of(as_of):
             f"(e.g. 2026-12-01T00:00:00Z); got {as_of!r}"
         )
     return cutoff.tz_convert("UTC")
-
-
-def detect_population(data_dir):
-    """Population of a learner the roster says nothing about.
-
-    A directory that holds a simulation manifest contains simulated learners,
-    so an unlabelled learner in it is never reported as real Moodle data.
-    Learners the roster does label are handled by ``load_roster_populations``.
-    """
-    if (Path(data_dir) / SIMULATION_MANIFEST_NAME).is_file():
-        return SIMULATED_POPULATION
-    return MOODLE_POPULATION
-
-
-def load_roster_populations(data_dir):
-    """``{learner_id: population}`` for every learner the roster labels.
-
-    The collector records the population per learner in ``is_simulated``, so a
-    real learner enrolled next to simulated ones stays ``moodle_collector``. A
-    roster without that column (an export made before it existed) labels
-    nobody: the caller then falls back to ``detect_population``.
-    """
-    path = Path(data_dir) / ROSTER_FILE
-    if not path.is_file():
-        return {}
-    roster = pd.read_csv(path, dtype={"learner_id": "string"})
-    if "is_simulated" not in roster.columns or "learner_id" not in roster.columns:
-        return {}
-    flags = pd.to_numeric(roster["is_simulated"], errors="coerce")
-    if flags.isna().any() or not flags.isin([0, 1]).all():
-        raise ValueError(f"{path}: is_simulated must be 0 or 1 on every row")
-    labels = flags.map({1: SIMULATED_POPULATION, 0: MOODLE_POPULATION})
-    populations = dict(zip(roster["learner_id"].astype(str), labels))
-    conflicting = (
-        pd.DataFrame({"learner_id": roster["learner_id"].astype(str), "p": labels})
-        .groupby("learner_id")["p"]
-        .nunique()
-        .gt(1)
-    )
-    if conflicting.any():
-        raise ValueError(
-            f"{path}: a learner is listed as both simulated and real: "
-            f"{sorted(conflicting[conflicting].index)[:10]}"
-        )
-    return populations
-
-
-def cohort_label(populations):
-    """One label for a set of populations: the population itself, or ``mixed``."""
-    distinct = sorted(set(populations))
-    if len(distinct) > 1:
-        return MIXED_COHORT
-    return distinct[0] if distinct else None
 
 
 def load_answer_events(data_dir, as_of=None):
