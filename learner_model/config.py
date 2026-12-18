@@ -3,6 +3,13 @@
 from pathlib import Path
 
 from course_workspace import REAL_POPULATION, SIMULATED_POPULATION  # noqa: F401 (re-exported)
+from course_workspace.policy import (
+    HIGH_PREDICTED_CORRECTNESS,
+    LOW_OBSERVED_ACCURACY,
+    LOW_PREDICTED_CORRECTNESS,
+    MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN,
+    STRONG_OBSERVED_ACCURACY,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Inputs and outputs live in the course workspace (see course_workspace): the
@@ -25,16 +32,5 @@ MIXED_COHORT = "mixed"
 PROFILE_SCHEMA_VERSION = "2.0.0"
 UNVERSIONED_MAPPING = "unversioned"
 
-# These are auditable screening thresholds, not calibrated mastery cutoffs.
-LOW_PREDICTED_CORRECTNESS = 0.60
-# Used by knowledge_levels.py as the "strong" cutoff once a learner has at
-# least MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN direct answers (not used by
-# weak-area screening, and never promotes fewer attempts to "strong").
-HIGH_PREDICTED_CORRECTNESS = 0.80
-MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN = 3
-# Written to build_manifest.json and read by the recommender as the fallback
-# cutoff for selecting weak KCs of a failed quiz.
-LOW_OBSERVED_ACCURACY = 0.60
-# Retained for compatibility; knowledge_levels.py uses HIGH_PREDICTED_CORRECTNESS
-# over KT predicted_correctness (falling back to observed_accuracy).
-STRONG_OBSERVED_ACCURACY = 0.80
+# Canonical threshold values live in course_workspace.policy; imported here
+# so callers and sensitivity sweeps can override module attributes per build.

@@ -6,6 +6,15 @@ the thesis must not present them as empirically optimised.
 
 from pathlib import Path
 
+from course_workspace.policy import (
+    CHALLENGE_MIN_ACCURACY,
+    CHALLENGE_MIN_ANSWERS,
+    LOW_OBSERVED_ACCURACY,
+    MAX_PREPARE,
+    MAX_REMEDIATION,
+    TOP_N,
+)
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Inputs and outputs live in the course workspace (see course_workspace):
 # course structure from the collector export (data/), learner state from the
@@ -18,20 +27,15 @@ MANIFEST_FILE = "recommendation_manifest.json"
 # Bump when rules, ranking or reason texts change; stored on every row.
 RECOMMENDER_VERSION = "1.6.0"
 
-# --- list shape --------------------------------------------------------------
-TOP_N = 5  # recommendations per learner
-# At most this many remediation items (revise / retry / review / practise), so
-# a struggling learner always keeps at least one way forward in the list.
-MAX_REMEDIATION = 3
-# At most this many lessons recommended on a model prediction alone.
-MAX_PREPARE = 2
+# --- list shape (canonical defaults in course_workspace.policy) --------------
+# At most MAX_REMEDIATION remediation items, so a struggling learner always
+# keeps at least one way forward in the list; at most MAX_PREPARE preparation
+# lessons recommended on a model prediction alone.
 
-# --- thresholds --------------------------------------------------------------
-# A KC of a failed quiz counts as weak below this observed accuracy. Loaded
+# --- thresholds (canonical default in course_workspace.policy) ----------------
+# A KC of a failed quiz counts as weak below LOW_OBSERVED_ACCURACY. Loaded
 # from build_manifest.json (low_observed_accuracy_threshold) when present,
-# matching the 0.60 cutoff used by the learner model's weak-area screen; this
-# is the fallback.
-LOW_OBSERVED_ACCURACY = 0.60
+# matching the cutoff used by the learner model's weak-area screen.
 
 # --- failing a quiz ------------------------------------------------------------
 # Course-design assumption, not learned from data: a KC's prerequisites are the
@@ -59,12 +63,9 @@ STUCK_NO_GAIN_FAILS = 2
 ABSENCE_DAYS = 7
 
 # --- challenge (layout kc: one challenge quiz per KC) ----------------------------
-# A KC counts as strong enough for harder practice with at least this many
-# answers at this KT estimated understanding (predicted_correctness, falling
-# back to observed_accuracy), and its check quiz passed. The threshold matches
-# HIGH_PREDICTED_CORRECTNESS (the learner model's "strong" level).
-CHALLENGE_MIN_ANSWERS = 5
-CHALLENGE_MIN_ACCURACY = 0.80
+# CHALLENGE_MIN_ANSWERS and CHALLENGE_MIN_ACCURACY live in course_workspace.policy:
+# a KC counts as strong enough for harder practice at that KT estimated
+# understanding and minimum direct answers, with its check quiz passed.
 # At most this many challenge items per list; placed right after the first
 # onward course activity (ranking.place_challenges) and expired once another
 # topic is touched.
