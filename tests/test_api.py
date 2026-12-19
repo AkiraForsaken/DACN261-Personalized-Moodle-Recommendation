@@ -8,6 +8,7 @@ import io
 import json
 import sys
 import threading
+import time
 import zipfile
 
 import pandas as pd
@@ -98,6 +99,35 @@ def test_delete_course_workspace_removes_folder(client):
     assert resp.status_code == 200 and resp.json() == {"deleted": True, "course_id": COURSE_ID}
     assert COURSE_ID not in client.get("/health", headers=HEADERS).json()["courses"]
     assert client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS).status_code == 404
+
+
+def test_delete_course_workspace_returns_409_while_job_active(tmp_path, monkeypatch):
+    monkeypatch.setenv("MICROLEARNING_HOME", str(tmp_path / "courses"))
+    space = CourseWorkspace.of(COURSE_ID)
+    space.base.mkdir(parents=True)
+    release, started = threading.Event(), threading.Event()
+
+    def run_job(workspace, job):
+        started.set()
+        release.wait(10)
+        return {"learners": sorted(job.learners)}
+
+    manager = JobManager(run_job=run_job)
+    client = TestClient(create_app(Settings(api_token=TOKEN), manager))
+    submitted = client.post(f"/v1/courses/{COURSE_ID}/learners/8/refresh", headers=HEADERS)
+    assert submitted.status_code == 202
+    assert started.wait(5)
+    try:
+        resp = client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS)
+        assert resp.status_code == 409
+        assert space.base.is_dir()
+    finally:
+        release.set()
+        deadline = time.time() + 5
+        while manager.active() and time.time() < deadline:
+            time.sleep(0.02)
+    deleted = client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS)
+    assert deleted.status_code == 200 and not space.base.exists()
 
 
 def test_a_replaced_or_unknown_bundle_is_gone(client):

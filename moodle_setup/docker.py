@@ -43,7 +43,7 @@ def run_php(script, *args):
     A script reports its result as one line ``MOODLE_SETUP_RESULT:<json>``,
     which is parsed and returned (None if the script printed no result).
     """
-    remote = copy_in(PHP_DIR / "lib.php")
+    copy_in(PHP_DIR / "lib.php")
     remote = copy_in(PHP_DIR / script)
     process = subprocess.Popen(
         ["docker", "exec", CONTAINER, "php", remote, *map(str, args)],

@@ -659,7 +659,7 @@ def simulate_unit_plan(
         def pause():
             state["clock"] += int(rng.integers(60, 300))
 
-        def check_block(kc_id, practice_quiz, check, views, unit):
+        def check_block(kc_id, practice_quiz, check, views):
             """Lesson, practice and the check of one KC; returns nothing."""
             first = check["quiz_id"] not in attempts_per_quiz
             if first and kc_id in placed_out and rng.random() < P_FOLLOW_PLACEMENT:
@@ -745,7 +745,7 @@ def simulate_unit_plan(
                     state["kc"] += 1
                 if state["kc"] < len(unit["kcs"]):
                     kc_id, practice_quiz, check = unit["kcs"][state["kc"]]
-                    check_block(kc_id, practice_quiz, check, views, unit)
+                    check_block(kc_id, practice_quiz, check, views)
                     break
                 # The unit is finished: maybe its review, then the next unit.
                 state["unit"] += 1

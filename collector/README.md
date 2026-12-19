@@ -141,4 +141,3 @@ Environment variables, read at import time (`config.py`):
 | `context_resolution.py` | Event -> `course_module_id` resolution chain    |
 | `db.py`                 | Cursor helpers, participant filter, CSV writer  |
 | `collect_*.py`          | One collection routine per output CSV           |
-| `test-collector.py`     | Manual database connection check                |

@@ -201,9 +201,7 @@ relation are design choices, not calibrated values.
 
 The Moodle plugins live in the `moodle` submodule (a Moodle 5.2 fork) under
 `public/local/microlearning` and `public/blocks/microlearning`; the local
-Docker setup is the `moodle-docker` submodule. `deploy/demo/` is the
-single-server demo deployment (upstream Moodle + the two plugins + the engine
-behind HTTPS), [deploy/demo/README.md](deploy/demo/README.md).
+Docker setup is the `moodle-docker` submodule.
 
 ### One workspace per course
 

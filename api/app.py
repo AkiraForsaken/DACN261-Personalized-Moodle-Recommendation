@@ -230,7 +230,7 @@ def create_app(settings=None, manager=None):
     def delete_course_workspace(course_id: int = PathParam(ge=2)):
         """Remove a course workspace from disk (e.g. after deleting the course in Moodle)."""
         space = workspace(course_id)
-        if any(j.course_id == course_id for j in manager.active()):
+        if any(j["course_id"] == course_id for j in manager.active()):
             raise HTTPException(status_code=409, detail=f"Course {course_id} has an active job")
         shutil.rmtree(space.base)
         return {"deleted": True, "course_id": course_id}

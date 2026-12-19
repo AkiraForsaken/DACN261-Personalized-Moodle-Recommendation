@@ -30,7 +30,7 @@ LEAKAGE
 """
 
 from dataclasses import dataclass
-from typing import List, Sequence
+from typing import Sequence
 
 import numpy as np
 import pandas as pd
@@ -111,27 +111,6 @@ def bkt_step(p_known: float, correct: bool, params: BKTParams = DEFAULT_PARAMS):
         posterior = p_known * params.p_slip / (1.0 - predicted)
     next_p = posterior * (1.0 - params.p_forget) + (1.0 - posterior) * params.p_learn
     return predicted, posterior, next_p
-
-
-def bkt_trace(
-    outcomes: Sequence[int], params: BKTParams = DEFAULT_PARAMS
-) -> List[dict]:
-    """Step-by-step trace of one learner-KC sequence (tests, notebooks, thesis)."""
-    p, rows = params.p_init, []
-    for step, outcome in enumerate(outcomes, start=1):
-        predicted, posterior, nxt = bkt_step(p, bool(outcome), params)
-        rows.append(
-            dict(
-                step=step,
-                p_known_before=p,
-                predicted_correct=predicted,
-                outcome=int(bool(outcome)),
-                posterior=posterior,
-                p_mastery=nxt,
-            )
-        )
-        p = nxt
-    return rows
 
 
 def final_mastery(outcomes: Sequence[int], params: BKTParams = DEFAULT_PARAMS) -> float:

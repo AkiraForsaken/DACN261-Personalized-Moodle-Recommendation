@@ -64,9 +64,13 @@ tables to `experiments/results/ednet_kt3/`, a local copy that is not in git:
 | --- | --- |
 | `dataset.json` | the sample: learners, answers, skills, lecture views, sources, seed, archive hash |
 | `gate.json` | promotion gate: AUC of default BKT, fitted BKT, logistic regression and AKT with 95 % intervals, the decision, calibration |
+| `gate_5000.json` | promotion gate positive control on 5,000 EdNet-KT3 learners (AKT promoted) |
 | `replay_summary.csv` | per policy: weak-skill coverage@5, later accuracy on flagged skills, hit@5, MRR, NDCG@5, personalised share |
 | `replay_rules_vs_baselines.csv` | rules minus each other policy, 95 % learner-bootstrap intervals |
 | `replay_per_cutoff.csv`, `replay_report.md`, `replay_manifest.json` | the replay per cutoff, its report and settings |
+| `robustness_within_kc.json` | within-KC fixed-effect check on flagged vs non-flagged skills |
+| `robustness_future_error.csv`, `robustness_future_error_diff.csv` | future-error coverage@5 (future-only target) and paired rules-minus-baseline intervals |
+| `robustness_sensitivity.csv` | threshold sensitivity sweep across `(low_accuracy, min_attempts)` settings |
 | `absence.csv` | accuracy by time since the last answer on the same skill |
 
 ## Reproduction check

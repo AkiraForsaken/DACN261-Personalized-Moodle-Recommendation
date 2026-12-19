@@ -797,12 +797,12 @@ def build_complete_learner_model(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     _write_validation_report(
-        output_dir / "validation_report.md", outputs, manifest, kc_skill_map, checks
+        output_dir / "validation_report.md", outputs, manifest, checks
     )
     return outputs
 
 
-def _write_validation_report(path, outputs, manifest, kc_skill_map, checks):
+def _write_validation_report(path, outputs, manifest, checks):
     profiles = outputs["learner_profile"]
     population = manifest["source_population"]
     lines = [

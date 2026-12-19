@@ -18,8 +18,7 @@ Why truncating is safe: `session_id` and `seconds_since_prev_event` are computed
 looking backwards only (gap to the previous event), so dropping later events
 never changes the values of earlier ones. No recomputation is needed.
 
-Dataset-agnostic: filtering uses unix columns. The OULAD ETL (which only has day
-offsets) should emit pseudo-unix times (day * 86400) in the same columns.
+Dataset-agnostic: filtering uses unix columns.
 """
 
 from collections.abc import Mapping

@@ -33,6 +33,7 @@ how the next is set up.
 | 05 | [`05_kt_benchmark_fairness`](notebooks/05_kt_benchmark_fairness.ipynb) | Q1: is the comparison fair? (baseline fitting, AKT without question ids, calibration) | EdNet-KT1, 1,000 and 5,000 | CPU |
 | 06 | [`06_real_learners_ednet_kt3`](notebooks/06_real_learners_ednet_kt3.ipynb) | **Q2 and Q3 on real learners (the headline)**: gate, replay against five baselines, forgetting after a break | EdNet-KT3, 1,000 real learners | CPU (GPU only to retrain) |
 | 07 | [`07_reference_course`](notebooks/07_reference_course.ipynb) | Q2 and Q3 inside Moodle, where every rule can fire; which rules fire | Reference Moodle course (frozen copy), 300 simulated learners | CPU (GPU only to retrain) |
+| 08 | [`08_kt_colab_verification`](notebooks/08_kt_colab_verification.ipynb) | Entry floor (`N = 100`) and higher-capacity pyKT check (`d_model=128`, 8 heads, 200 epochs) | EdNet-KT1 | GPU (Colab) / CPU |
 | A1 | [`A1_synthetic_english_log`](notebooks/A1_synthetic_english_log.ipynb) | Appendix: the same five models on a generated log; hyperparameter search | 1,200 generated learners | CPU |
 
 Notebooks 01–05 and 06–07 are independent: you can read 06 first.

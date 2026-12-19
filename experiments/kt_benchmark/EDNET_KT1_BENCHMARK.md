@@ -82,7 +82,7 @@ Both are in `data/external/ednet/`, which is gitignored. Only the sampled users'
 | `hardening.py` | baselines (BKT default and fitted, logistic, item/KC means), ECE and Brier, learner-bootstrap CIs, paired AUC differences |
 | `fairness.py` | cross-fitted logistic baseline, AKT without question ids, AKT calibration |
 | `learning_curve.py` | test AUC per cohort size |
-| `run_benchmark.sh`, `run_ednet_benchmark.sh` | every cohort through prepare, pyKT format, training (3 seeds), evaluation, hardening and the learning curve; resumable |
+| `run_benchmark.sh` | every cohort through prepare, pyKT format, training (3 seeds), evaluation, hardening and the learning curve; resumable |
 | `tests/test_ednet_adapter.py`, `tests/test_kt_resume_and_predictions.py` | adapter, BKT fit, resume rule, prediction parser |
 
 **Resume.** Rerunning the same command redoes only what is missing: a prepared

@@ -29,7 +29,6 @@ import pandas as pd
 PLACEMENT_ROLE = "placement"
 MIN_ANSWERS_PROFICIENT = 2
 LEVEL_PROFICIENT, LEVEL_PARTIAL, LEVEL_NOT_SHOWN = "proficient", "partial", "not_shown"
-PLACEMENT_LEVELS = (LEVEL_PROFICIENT, LEVEL_PARTIAL, LEVEL_NOT_SHOWN)
 COLUMNS = [
     "learner_id",
     "placement_module_id",

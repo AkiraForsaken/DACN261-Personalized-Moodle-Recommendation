@@ -324,7 +324,7 @@ def absence_candidate(learner, course, now):
     )
 
 
-def _prerequisites(learner, course, quiz_module, weak, since, exclude=()):
+def _prerequisites(learner, course, weak, since, exclude=()):
     """Up to MAX_PREREQUISITES earlier-unit lessons for the quiz's weak KCs.
 
     A prerequisite KC qualifies when it is an evidence-based concern or has no
@@ -412,7 +412,7 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
             # read since the last attempt, once; the quiz's own weak KCs stay
             # uncovered, so they go to low-stakes practice below.
             for index, pick in enumerate(
-                _prerequisites(learner, course, quiz_module, weak, quiz.last_attempt)
+                _prerequisites(learner, course, weak, quiz.last_attempt)
             ):
                 covered.add(pick[0])
                 candidates.append(
@@ -471,7 +471,7 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
                 retry_priority[2] - 0.5,
             )
             for index, pick in enumerate(
-                _prerequisites(learner, course, quiz_module, weak, quiz.last_attempt)
+                _prerequisites(learner, course, weak, quiz.last_attempt)
             ):
                 covered.add(pick[0])
                 candidates.append(
@@ -865,7 +865,7 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
             prerequisites = [
                 _prerequisite_candidate(pick, quiz_module, trigger=quiz_module)
                 for pick in _prerequisites(
-                    learner, course, quiz_module, weak, since=None,
+                    learner, course, weak, since=None,
                     exclude=[course.lesson_of_kc[kc] for kc in revise],
                 )
             ]

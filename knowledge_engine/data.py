@@ -13,13 +13,6 @@ from course_workspace.snapshot import (  # noqa: F401 (re-exported)
     sha256_file,
 )
 
-from .config import (
-    MIXED_COHORT,
-    MOODLE_POPULATION,
-    SIMULATED_POPULATION,
-    SIMULATION_MANIFEST_NAME,
-)
-
 ANSWER_EVENTS_FILE = "question_answer_events.csv"
 KC_CATALOG_FILE = "kc_catalog.csv"
 QUESTION_KC_MAP_FILE = "moodle_question_kc_map.csv"
