@@ -1,11 +1,12 @@
-"""Command line: python -m moodle_sync <bundle|push|stages|refresh|worker>.
+"""Command line: python -m moodle_sync <bundle|push|stages|stage-worker|refresh|worker>.
 
-bundle    build the import bundle of the course (a full snapshot)
-push      build it and import it into Moodle
-stages    run the model stages on one run folder (used by refresh/worker
-          in the PyTorch environment)
-refresh   recompute and publish named learners only (--learners 7,12)
-worker    answer Moodle's refresh requests; full rebuild once a day
+bundle       build the import bundle of the course (a full snapshot)
+push         build it and import it into Moodle
+stages       run the model stages on one run folder (used by refresh/worker
+             in the PyTorch environment)
+stage-worker serve model stage requests over stdin/stdout JSON lines
+refresh      recompute and publish named learners only (--learners 7,12)
+worker       answer Moodle's refresh requests; full rebuild once a day
 """
 
 import argparse
@@ -63,6 +64,10 @@ def main(argv=None):
         choices=[bundle_module.KIND_SNAPSHOT, bundle_module.KIND_LEARNER_UPDATE],
     )
 
+    commands.add_parser(
+        "stage-worker", help="serve model stage requests over stdin/stdout JSON lines"
+    )
+
     refresh = commands.add_parser(
         "refresh", help="recompute and publish named learners only"
     )
@@ -99,6 +104,11 @@ def main(argv=None):
     )
 
     args = parser.parse_args(argv)
+    if args.command == "stage-worker":
+        from .stage_worker import serve_stage_requests
+
+        serve_stage_requests()
+        return
     workspace = workspace_from_args(args)
 
     if args.command in ("bundle", "push", "refresh"):

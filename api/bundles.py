@@ -61,11 +61,17 @@ def zipped(bundle_dir):
     """
     bundle_dir = Path(bundle_dir)
     manifest_bytes = (bundle_dir / "manifest.json").read_bytes()
-    manifest = json.loads(manifest_bytes)
+    try:
+        manifest = json.loads(manifest_bytes)
+        files = manifest["files"]
+        if not isinstance(files, dict):
+            raise TypeError("manifest files must be an object")
+    except (ValueError, KeyError, TypeError) as error:
+        raise BundleChanged(f"manifest.json is incomplete or corrupt: {error}") from error
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", manifest_bytes)
-        for name, entry in sorted(manifest["files"].items()):
+        for name, entry in sorted(files.items()):
             content = (bundle_dir / name).read_bytes()
             if hashlib.sha256(content).hexdigest() != entry["sha256"]:
                 raise BundleChanged(f"{name} changed since its manifest was written")

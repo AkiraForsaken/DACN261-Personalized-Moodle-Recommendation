@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -83,10 +84,48 @@ def model_python(path=None):
 
 # A hung stage must not hold the course lock forever.
 STAGES_TIMEOUT_SECONDS = int(os.getenv("ENGINE_STAGES_TIMEOUT_SECONDS", "1800"))
+WARM_WORKER_ENV = "ENGINE_WARM_WORKER"
+
+_warm_clients = {}
+_warm_clients_lock = threading.Lock()
 
 
-def run_stages(workspace, run_dir, kind, python=None):
-    """Run the model stages for ``run_dir`` in a subprocess; return the bundle manifest."""
+def _warm_worker_enabled():
+    return os.getenv(WARM_WORKER_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+def get_warm_client(python=None):
+    """Return the cached ``WarmStageClient`` for ``python``."""
+    key = model_python(python)
+    with _warm_clients_lock:
+        client = _warm_clients.get(key)
+        if client is None or client.closed:
+            from .stage_worker import WarmStageClient
+
+            client = WarmStageClient(python=key)
+            _warm_clients[key] = client
+        return client
+
+
+def close_warm_clients():
+    """Shut down all cached warm stage workers."""
+    with _warm_clients_lock:
+        clients = list(_warm_clients.values())
+        _warm_clients.clear()
+    for client in clients:
+        client.close()
+
+
+def run_stages(workspace, run_dir, kind, python=None, runner=None):
+    """Run the model stages for ``run_dir``; return the bundle manifest.
+
+    Uses a cold subprocess by default. Set ``ENGINE_WARM_WORKER=1`` (or pass
+    ``runner``) to reuse a persistent ``stage-worker`` process.
+    """
+    if runner is not None:
+        return runner(workspace, run_dir, kind)
+    if _warm_worker_enabled():
+        return get_warm_client(python).run(workspace, run_dir, kind)
     command = [
         model_python(python), "-m", "moodle_sync", "stages",
         "--course", str(workspace.course_id), "--site", workspace.site,
@@ -126,7 +165,7 @@ def _rostered(data_dir):
                 if str(row.get("learner_id", "")).strip().isdigit()}
 
 
-def refresh_learners(workspace, learners, transport, python=None, collect=None, log=print):
+def refresh_learners(workspace, learners, transport, python=None, collect=None, log=print, runner=None):
     """Recompute and publish the recommendations of ``learners`` only.
 
     Returns a summary: learners, timings, bundle row counts and the plugin's
@@ -150,7 +189,11 @@ def refresh_learners(workspace, learners, transport, python=None, collect=None, 
             log(f"no learners to refresh: {not_learners} are not students of course {workspace.course_id}")
             return {"kind": KIND_LEARNER_UPDATE, "learners": [], "not_learners": not_learners,
                     "run_dir": str(run.base)}
-        manifest = run_stages(workspace, run.base, KIND_LEARNER_UPDATE, python)
+        manifest = (
+            run_stages(workspace, run.base, KIND_LEARNER_UPDATE, python, runner=runner)
+            if runner is not None
+            else run_stages(workspace, run.base, KIND_LEARNER_UPDATE, python)
+        )
         modelled = time.monotonic()
         imported = transport.push(run.bundle, workspace.course_id)
         finished = time.monotonic()
@@ -177,13 +220,17 @@ def refresh_learners(workspace, learners, transport, python=None, collect=None, 
     return summary
 
 
-def full_run(workspace, transport, python=None, collect=None, log=print):
+def full_run(workspace, transport, python=None, collect=None, log=print, runner=None):
     """Collect the whole course, rebuild everything and publish a new snapshot."""
     if collect is None:
         from collector import collect
     started = time.monotonic()
     collect(workspace.course_id, workspace.site, workspace.data, None)
-    manifest = run_stages(workspace, workspace.base, KIND_SNAPSHOT, python)
+    manifest = (
+        run_stages(workspace, workspace.base, KIND_SNAPSHOT, python, runner=runner)
+        if runner is not None
+        else run_stages(workspace, workspace.base, KIND_SNAPSHOT, python)
+    )
     imported = transport.push(workspace.bundle, workspace.course_id)
     seconds = round(time.monotonic() - started, 2)
     log(f"full run of course {workspace.course_id} in {seconds} s")

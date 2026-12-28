@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from course_workspace import WorkspaceError, default_root
+from moodle_sync.worker import WorkerBusy, course_lock
 
 from . import API_VERSION, bundles
 from .jobs import DONE, FAILED, KIND_FULL, KIND_REFRESH, KIND_TRAIN, JobManager
@@ -138,7 +139,12 @@ def _course_status(space):
             "kcs_fitted": gate.get("kcs_fitted"),
         } if gate else None,
     }
-    report["last_full_run"] = json.loads(built.read_text())["generated_at"] if built.is_file() else None
+    try:
+        manifest = json.loads(built.read_text(encoding="utf-8")) if built.is_file() else None
+        last_full_run = manifest.get("generated_at") if isinstance(manifest, dict) else None
+    except (OSError, ValueError, TypeError):
+        last_full_run = None
+    report["last_full_run"] = last_full_run
     return report
 
 
@@ -211,7 +217,9 @@ def create_app(settings=None, manager=None):
             raise HTTPException(status_code=422, detail=f"type must be one of {EVENT_TYPES}")
         workspace(course_id)
         job = manager.submit(course_id, KIND_REFRESH, [event.userid], event.type)
-        return {"queued": True, "job_id": job.id, "learners": sorted(job.learners)}
+        with job.lock:
+            learners = sorted(job.learners)
+        return {"queued": True, "job_id": job.id, "learners": learners}
 
     @app.post("/v1/courses/{course_id}/learners/{userid}/refresh", dependencies=auth)
     async def refresh(course_id: int = PathParam(ge=2), userid: int = PathParam(ge=1),
@@ -232,7 +240,15 @@ def create_app(settings=None, manager=None):
         space = workspace(course_id)
         if any(j["course_id"] == course_id for j in manager.active()):
             raise HTTPException(status_code=409, detail=f"Course {course_id} has an active job")
-        shutil.rmtree(space.base)
+        try:
+            with course_lock(space):
+                if not manager.drop_runner(course_id):
+                    raise HTTPException(status_code=409, detail=f"Course {course_id} has an active job")
+                shutil.rmtree(space.base)
+        except WorkerBusy:
+            raise HTTPException(
+                status_code=409, detail=f"Course {course_id} workspace is locked by another worker"
+            )
         return {"deleted": True, "course_id": course_id}
 
     @app.get("/v1/jobs", dependencies=auth)

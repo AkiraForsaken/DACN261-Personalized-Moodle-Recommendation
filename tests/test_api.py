@@ -257,3 +257,145 @@ def test_the_first_run_of_a_new_course_is_accepted(client):
     response = client.post("/v1/courses/999/runs", headers=HEADERS)
     assert response.status_code in (200, 202, 502)
     assert response.status_code != 404
+
+
+def test_status_tolerates_corrupt_or_incomplete_build_manifest(client):
+    space = CourseWorkspace.of(COURSE_ID)
+    write_course_export(space.data)
+    space.learner_model.mkdir(parents=True, exist_ok=True)
+    manifest = space.learner_model / "build_manifest.json"
+    for payload in ("{ truncated", "[]", json.dumps({"other": 1})):
+        manifest.write_text(payload, encoding="utf-8")
+        response = client.get(f"/v1/courses/{COURSE_ID}/status", headers=HEADERS)
+        assert response.status_code == 200, response.text
+        assert response.json()["last_full_run"] is None
+    manifest.write_text(json.dumps({"generated_at": "2026-12-27T00:00:00+00:00"}), encoding="utf-8")
+    assert client.get(f"/v1/courses/{COURSE_ID}/status", headers=HEADERS).json()["last_full_run"] == (
+        "2026-12-27T00:00:00+00:00"
+    )
+
+
+def test_slow_train_does_not_block_refresh_on_same_course(tmp_path, monkeypatch):
+    """KIND_TRAIN runs without holding course_lock, so refreshes keep completing."""
+    monkeypatch.setenv("MICROLEARNING_HOME", str(tmp_path / "courses"))
+    CourseWorkspace.of(COURSE_ID).base.mkdir(parents=True)
+    import api.app as app_module
+
+    ready = {"ready": True, "unmet": []}
+    monkeypatch.setattr(app_module, "_course_status", lambda space: {
+        "training_population": "simulated", "readiness_by_population": {"simulated": ready}})
+
+    train_started = threading.Event()
+    train_release = threading.Event()
+
+    def run_job(workspace, job):
+        if job.kind == "train":
+            train_started.set()
+            assert train_release.wait(10), "train was never released"
+            return {"phase": 2}
+        return {"learners": sorted(job.learners)}
+
+    manager = JobManager(run_job=run_job)
+    client = TestClient(create_app(Settings(api_token=TOKEN, wait_seconds=5), manager))
+
+    train_resp = client.post(f"/v1/courses/{COURSE_ID}/train", headers=HEADERS)
+    assert train_resp.status_code == 202
+    train_job_id = train_resp.json()["job_id"]
+    assert train_started.wait(5)
+
+    # Refresh completes immediately even while training is still running.
+    refresh_resp = client.post(f"/v1/courses/{COURSE_ID}/learners/8/refresh?wait=1", headers=HEADERS)
+    assert refresh_resp.status_code == 200, refresh_resp.text
+    assert refresh_resp.json()["result"] == {"learners": [8]}
+
+    # Active jobs still reports the running training job, and DELETE returns 409.
+    assert any(j["job_id"] == train_job_id for j in manager.active())
+    assert client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS).status_code == 409
+
+    train_release.set()
+    assert manager.job(train_job_id).finished.wait(5)
+    assert manager.job(train_job_id).state == "done"
+    assert not manager.active()
+
+
+def test_concurrent_train_requests_coalesce_and_serialize(tmp_path, monkeypatch):
+    """Same-option train joins the active job; different-option train waits its turn."""
+    monkeypatch.setenv("MICROLEARNING_HOME", str(tmp_path / "courses"))
+    CourseWorkspace.of(COURSE_ID).base.mkdir(parents=True)
+    import api.app as app_module
+
+    ready = {"ready": True, "unmet": []}
+    monkeypatch.setattr(app_module, "_course_status", lambda space: {
+        "training_population": "simulated",
+        "readiness_by_population": {"simulated": ready, "real": ready},
+    })
+
+    first_started = threading.Event()
+    first_release = threading.Event()
+    state_lock = threading.Lock()
+    active_trains = 0
+    max_concurrent = 0
+    order = []
+
+    def run_job(workspace, job):
+        nonlocal active_trains, max_concurrent
+        pop = job.options["population"]
+        with state_lock:
+            active_trains += 1
+            max_concurrent = max(max_concurrent, active_trains)
+            order.append(pop)
+        try:
+            if pop == "simulated":
+                first_started.set()
+                assert first_release.wait(10)
+            return {"population": pop}
+        finally:
+            with state_lock:
+                active_trains -= 1
+
+    manager = JobManager(run_job=run_job)
+    client = TestClient(create_app(Settings(api_token=TOKEN, wait_seconds=5), manager))
+
+    t1 = client.post(f"/v1/courses/{COURSE_ID}/train?population=simulated", headers=HEADERS).json()
+    assert first_started.wait(5)
+    # Identical options while running: returns the same job id.
+    t1_dup = client.post(f"/v1/courses/{COURSE_ID}/train?population=simulated", headers=HEADERS).json()
+    assert t1_dup["job_id"] == t1["job_id"]
+
+    # Different options: queued behind the active training job (never runs concurrently).
+    t2 = client.post(f"/v1/courses/{COURSE_ID}/train?population=real", headers=HEADERS).json()
+    assert t2["job_id"] != t1["job_id"]
+    assert t2["state"] == "queued"
+
+    first_release.set()
+    assert manager.job(t1["job_id"]).finished.wait(5)
+    assert manager.job(t2["job_id"]).finished.wait(5)
+    assert max_concurrent == 1
+    assert order == ["simulated", "real"]
+
+
+def test_delete_course_workspace_respects_external_lock_and_stops_runner(tmp_path, monkeypatch):
+    from moodle_sync.worker import course_lock
+
+    monkeypatch.setenv("MICROLEARNING_HOME", str(tmp_path / "courses"))
+    space = CourseWorkspace.of(COURSE_ID)
+    space.base.mkdir(parents=True)
+    manager = JobManager(run_job=lambda ws, job: {"ok": True})
+    client = TestClient(create_app(Settings(api_token=TOKEN, wait_seconds=5), manager))
+
+    # Start a runner by running a quick job.
+    assert client.post(f"/v1/courses/{COURSE_ID}/learners/8/refresh?wait=1", headers=HEADERS).status_code == 200
+    runner = manager.runner(COURSE_ID)
+    assert runner._thread.is_alive()
+
+    # External worker holds course_lock -> DELETE returns 409 and leaves folder/runner intact.
+    with course_lock(space):
+        assert client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS).status_code == 409
+    assert space.base.is_dir()
+
+    # Once unlocked and idle -> DELETE removes folder and cleanly stops the runner thread.
+    resp = client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS)
+    assert resp.status_code == 200
+    assert not space.base.exists()
+    assert not runner._thread.is_alive()
+    assert COURSE_ID not in manager._runners

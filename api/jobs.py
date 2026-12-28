@@ -72,26 +72,37 @@ class Job:
 
 
 class CourseRunner:
-    """The queue and worker thread of one course."""
+    """The queue and worker threads of one course.
+
+    Refreshes and full runs share a FIFO queue guarded by ``course_lock``.
+    Training runs on its own single-slot lane without holding ``course_lock``
+    so per-learner refreshes keep serving against the current active model.
+    """
 
     def __init__(self, workspace, run_job):
         self.workspace, self._run_job = workspace, run_job
         self._queue, self._lock = deque(), threading.Lock()
         self._wake = threading.Event()
+        self._stopping = False
+        self._train_queue, self._train_lock = deque(), threading.Lock()
+        self._train_thread = None
         self._thread = threading.Thread(
             target=self._loop, name=f"course-{workspace.course_id}", daemon=True
         )
         self._thread.start()
 
     def submit(self, kind, learners=(), reason=None, options=None):
-        """Queue work; join a queued job of the same kind. Returns the job."""
+        """Queue work; join a matching queued job (or active train job). Returns the job."""
+        opts = dict(options or {})
+        if kind == KIND_TRAIN:
+            return self._submit_train(opts)
         with self._lock:
             for job in self._queue:
-                if job.kind == kind and job.state == QUEUED and job.options == (options or {}):
+                if job.kind == kind and job.state == QUEUED and job.options == opts:
                     break
             else:
                 job = Job(self.workspace.course_id, kind)
-                job.options = dict(options or {})
+                job.options = opts
                 self._queue.append(job)
             with job.lock:
                 job.learners |= {int(learner) for learner in learners}
@@ -100,6 +111,39 @@ class CourseRunner:
                         job.reasons[int(learner)] = reason
         self._wake.set()
         return job
+
+    def _submit_train(self, options):
+        """Run at most one training job per course; coalesce identical active/queued requests."""
+        with self._train_lock:
+            for job in self._train_queue:
+                if job.options == options:
+                    return job
+            job = Job(self.workspace.course_id, KIND_TRAIN)
+            job.options = options
+            self._train_queue.append(job)
+            if self._train_thread is None or not self._train_thread.is_alive():
+                self._train_thread = threading.Thread(
+                    target=self._train_loop,
+                    name=f"course-{self.workspace.course_id}-train",
+                    daemon=True,
+                )
+                self._train_thread.start()
+            return job
+
+    def has_active(self):
+        with self._lock:
+            if self._queue:
+                return True
+        with self._train_lock:
+            return bool(self._train_queue)
+
+    def stop(self, timeout=2.0):
+        """Stop the idle course worker thread cleanly."""
+        with self._lock:
+            self._stopping = True
+        self._wake.set()
+        if self._thread.is_alive() and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=timeout)
 
     def pending_learners(self):
         with self._lock:
@@ -117,6 +161,8 @@ class CourseRunner:
                 with self._lock:
                     if not self._queue:
                         self._wake.clear()
+                        if self._stopping:
+                            return
                         break
                     job = self._queue[0]
                     job.state, job.started_at = RUNNING, _now()
@@ -130,6 +176,25 @@ class CourseRunner:
                     with self._lock:
                         self._queue.popleft()
                     job.finished.set()
+
+    def _train_loop(self):
+        while True:
+            with self._train_lock:
+                if not self._train_queue:
+                    self._train_thread = None
+                    return
+                job = self._train_queue[0]
+                job.state, job.started_at = RUNNING, _now()
+            try:
+                job.result = self._run_job(self.workspace, job)
+                job.state = DONE
+            except Exception as error:  # reported to the client, never kills the service
+                job.state, job.error = FAILED, f"{type(error).__name__}: {error}"
+            finally:
+                job.finished_at = _now()
+                with self._train_lock:
+                    self._train_queue.popleft()
+                job.finished.set()
 
     def _locked(self, job):
         deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
@@ -214,8 +279,11 @@ class JobManager:
             return self._runners[course_id]
 
     def submit(self, course_id, kind, learners=(), reason=None, options=None):
-        job = self.runner(int(course_id)).submit(kind, learners, reason, options)
+        course_id = int(course_id)
         with self._lock:
+            if course_id not in self._runners:
+                self._runners[course_id] = CourseRunner(self.workspace(course_id), self._run_job)
+            job = self._runners[course_id].submit(kind, learners, reason, options)
             self._jobs[job.id] = job
             self._jobs.move_to_end(job.id)
             # Forget the oldest finished jobs; a queued or running one stays.
@@ -224,6 +292,21 @@ class JobManager:
                     break
                 del self._jobs[old_id]
         return job
+
+    def drop_runner(self, course_id, timeout=2.0):
+        """Evict and stop an idle course runner. Returns False if any job is active."""
+        course_id = int(course_id)
+        with self._lock:
+            if any(j.course_id == course_id and j.state in (QUEUED, RUNNING) for j in self._jobs.values()):
+                return False
+            runner = self._runners.get(course_id)
+            if runner is not None and runner.has_active():
+                return False
+            if runner is not None:
+                del self._runners[course_id]
+        if runner is not None:
+            runner.stop(timeout=timeout)
+        return True
 
     def job(self, job_id):
         with self._lock:
