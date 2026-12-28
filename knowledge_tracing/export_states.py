@@ -12,9 +12,25 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inference import load_selected_model, score_akt_questions, sha256_file
-from kt_common import DATASET_NAME, PROJECT_ROOT, course_kt_dir, load_data_config
+if __package__:
+    from .inference import (
+        load_selected_model,
+        load_selected_model_cached,
+        score_akt_questions,
+        sha256_file,
+    )
+    from .kt_common import DATASET_NAME, PROJECT_ROOT, course_kt_dir, load_data_config
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from inference import (
+        load_selected_model,
+        load_selected_model_cached,
+        score_akt_questions,
+        sha256_file,
+    )
+    from kt_common import DATASET_NAME, PROJECT_ROOT, course_kt_dir, load_data_config
+
+_DEFAULT_LOAD_SELECTED_MODEL = load_selected_model
 
 DEFAULT_INPUT = PROJECT_ROOT / "data/raw/english_learning_events.csv"
 PROCESSED_DIR = PROJECT_ROOT / "data/processed"
@@ -576,13 +592,24 @@ def export_states(
     dataset_name: str = DATASET_NAME,
     learner_roster_path: Path | None = None,
     learner_ids: list[str] | None = None,
+    use_model_cache: bool = True,
+    probe_questions_per_kc: int | None = None,
 ) -> pd.DataFrame:
     """Score every KC of the chosen learners with the selected checkpoint.
 
     ``learner_ids`` given (the course engine): exactly those learners, with
     their own answers only; nobody else is scored or written. Otherwise the
     model's split learners plus the active roster (the benchmark export).
+
+    ``use_model_cache`` reuses an in-process loaded checkpoint when its file
+    metadata and mappings are unchanged. ``probe_questions_per_kc`` optionally
+    scores a deterministic stratified subset per KC instead of all supported
+    questions (default ``None`` scores every supported question).
     """
+    if probe_questions_per_kc is not None and (
+        isinstance(probe_questions_per_kc, bool) or probe_questions_per_kc < 1
+    ):
+        raise ValueError("probe_questions_per_kc must be positive")
     normalized_as_of = normalize_as_of(as_of)
     targets = None if learner_ids is None else sorted(set(map(str, learner_ids)))
 
@@ -682,6 +709,11 @@ def export_states(
             concept_map,
             load_training_question_ids(data_config),
         )
+    supported_question_count = len(all_questions)
+    if probe_questions_per_kc is not None:
+        all_questions = choose_representative_questions(
+            all_questions, probe_questions_per_kc
+        )
     sensitivity_questions = choose_representative_questions(
         all_questions, max_questions_per_kc
     )
@@ -690,12 +722,18 @@ def export_states(
     candidate_concept_ids = all_questions["concepts"].astype(int).tolist()
     sensitivity_mask = all_questions["questions"].isin(sensitivity_question_ids)
     progress(
-        f"Loading selected AKT checkpoint; scoring all "
+        f"Loading selected AKT checkpoint; scoring "
+        f"{'stratified probe' if probe_questions_per_kc is not None else 'all'} "
         f"{len(all_questions):,} supported questions per learner"
     )
-    model, target_device, selection, checkpoint_sha256 = load_selected_model(
-        device, dataset_name
-    )
+    if use_model_cache and load_selected_model is _DEFAULT_LOAD_SELECTED_MODEL:
+        model, target_device, selection, checkpoint_sha256 = load_selected_model_cached(
+            device, dataset_name
+        )
+    else:
+        model, target_device, selection, checkpoint_sha256 = load_selected_model(
+            device, dataset_name
+        )
     inference_timestamp = datetime.now(timezone.utc).isoformat()
     predictions = []
 
@@ -758,14 +796,19 @@ def export_states(
                 f"({learner_index / len(learner_ids):.0%})"
             )
 
-    model_metadata = {
-        **selection,
-        "checkpoint_sha256": checkpoint_sha256,
-        "aggregation_method": (
+    aggregation_method = (
+        f"stratified_{probe_questions_per_kc}_questions_per_kc"
+        if probe_questions_per_kc is not None
+        else (
             "arithmetic_mean_of_training_observed_question_probabilities"
             if dataset_name == "moodle_kt"
             else "arithmetic_mean_of_all_mapped_question_probabilities"
-        ),
+        )
+    )
+    model_metadata = {
+        **selection,
+        "checkpoint_sha256": checkpoint_sha256,
+        "aggregation_method": aggregation_method,
     }
     if "mapping_version" in events and not events.empty:
         versions = events["mapping_version"].dropna().astype(str).unique()
@@ -821,7 +864,7 @@ def export_states(
         "n_knowledge_components": int(len(concept_map)),
         "n_questions_scored_per_learner": int(len(all_questions)),
         "n_mapped_questions_without_training_exposure": (
-            int(len(question_map) - len(all_questions))
+            int(len(question_map) - supported_question_count)
             if dataset_name == "moodle_kt"
             else 0
         ),

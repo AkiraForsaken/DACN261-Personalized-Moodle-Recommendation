@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,8 +43,28 @@ from .data import (
     load_kc_catalog,
     load_roster_populations,
     sha256_file,
-    write_json,
 )
+
+
+def _write_json_atomic(path, payload):
+    """Write JSON atomically via a sibling temp file, fsync, and os.replace."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
+            tmp_file.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 KT_DIR = config.PROJECT_ROOT / "knowledge_tracing"
 # Inside a course's kt/ folder: the prepared answer sequences and maps.
@@ -426,7 +447,7 @@ def run_gate(data_config, artifacts_dir, selection, kt_dir, reps=config.GATE_BOO
     }
     defaults = {k: v for k, v in vars(DEFAULT_PARAMS).items()}
     kcs_fitted = sum(1 for p in fitted_by_kc.values() if p != defaults)
-    write_json(params_file, {
+    _write_json_atomic(params_file, {
         "method": "per-KC grid maximum likelihood on the training learners",
         "kcs_fitted": kcs_fitted,
         "kcs_kept_default": sum(1 for p in fitted_by_kc.values() if p == defaults),
@@ -538,7 +559,7 @@ def train(
             reason="not enough answer data to train a deep model: "
             + "; ".join(ready["unmet"]),
         )
-        write_json(active_model_file, record)
+        _write_json_atomic(active_model_file, record)
         return record
 
     _clear_previous_training(kt_dir)
@@ -673,5 +694,5 @@ def train(
             "validation_metrics": selection["validation_metrics"],
         },
     )
-    write_json(active_model_file, record)
+    _write_json_atomic(active_model_file, record)
     return record
