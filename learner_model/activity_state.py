@@ -37,6 +37,7 @@ The frames passed in are already cut off (``temporal.truncate_frames``), so
 this component is leakage-free at any ``as_of`` like the others.
 """
 
+import numpy as np
 import pandas as pd
 
 ACTIVITY_STATE_COLUMNS = [
@@ -88,6 +89,23 @@ def _iso(unix_seconds):
     if unix_seconds is None or pd.isna(unix_seconds):
         return None
     return pd.Timestamp(int(unix_seconds), unit="s", tz="UTC").isoformat()
+
+
+def _iso_series(values):
+    """Vectorized Unix seconds Series -> ISO-8601 UTC text Series (None for missing)."""
+    result = pd.Series(None, index=values.index, dtype=object)
+    valid = values.notna()
+    if not valid.any():
+        return result
+    ints = values.loc[valid].to_numpy(dtype=np.float64).astype(np.int64)
+    uniq, inverse = np.unique(ints, return_inverse=True)
+    formatted = (
+        pd.to_datetime(uniq, unit="s", utc=True)
+        .strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        .to_numpy(dtype=object)
+    )
+    result.loc[valid] = formatted[inverse]
+    return result
 
 
 def _empty(*value_columns):
@@ -242,55 +260,108 @@ def build_activity_state(events, quizzes, completions, activities):
         else {}
     )
 
-    rows, disagreements = [], 0
-    for record in merged.itertuples(index=False):
-        module_id = int(record.course_module_id)
-        activity_type = type_of.get(module_id)
-        activity_type = None if pd.isna(activity_type) else str(activity_type)
-        state = None if pd.isna(record.completion_state) else int(record.completion_state)
-        attempt_count = 0 if pd.isna(record.attempt_count) else int(record.attempt_count)
-        best = None if pd.isna(record.best_score) else float(record.best_score)
-        last = None if pd.isna(record.last_score) else float(record.last_score)
-        pass_fraction = pass_of.get(module_id)
-        pass_fraction = (
-            None if pass_fraction is None or pd.isna(pass_fraction) else float(pass_fraction)
-        )
-        if activity_type == "quiz" or attempt_count:
-            role = role_of.get(module_id, "")
-            status, source = _quiz_status(state, attempt_count, best, pass_fraction, role)
-            if source == SOURCE_COMPLETION and attempt_count:
-                rebuilt, _ = _quiz_status(None, attempt_count, best, pass_fraction, role)
-                if rebuilt in (STATUS_PASSED, STATUS_FAILED) and rebuilt != status:
-                    disagreements += 1
-        elif state == _COMPLETE:
-            status, source = STATUS_COMPLETED, SOURCE_COMPLETION
-        elif state == _COMPLETE_PASS:  # another graded activity with a pass grade
-            status, source = STATUS_PASSED, SOURCE_COMPLETION
-        elif state in (_COMPLETE_FAIL, _COMPLETE_FAIL_HIDDEN):
-            status, source = STATUS_FAILED, SOURCE_COMPLETION
-        else:
-            status, source = STATUS_VIEWED, SOURCE_VIEWS
-        rows.append(
-            {
-                "learner_id": str(record.learner_id),
-                "course_module_id": module_id,
-                "activity_type": activity_type,
-                "status": status,
-                "status_source": source,
-                "view_count": 0 if pd.isna(record.view_count) else int(record.view_count),
-                "first_viewed_at": _iso(record.first),
-                "last_viewed_at": _iso(record.last),
-                "attempt_count": attempt_count,
-                "last_attempt_at": _iso(record.last_attempt),
-                "last_score": last,
-                "best_score": best,
-                "pass_fraction": pass_fraction if activity_type == "quiz" else None,
-                "completion_state": state,
-                "completed_at": _iso(record.completed) if state else None,
-            }
-        )
-    frame = pd.DataFrame(rows, columns=ACTIVITY_STATE_COLUMNS)
-    frame["completion_state"] = frame["completion_state"].astype("Int64")
+    module_col = merged["course_module_id"].astype("int64")
+    activity_type_raw = module_col.map(type_of)
+    activity_type = activity_type_raw.where(activity_type_raw.isna(), activity_type_raw.astype(str))
+    is_quiz_type = activity_type.eq("quiz").fillna(False).to_numpy(dtype=bool)
+
+    state_num = pd.to_numeric(merged["completion_state"], errors="coerce")
+    state_int = state_num.fillna(0).to_numpy(dtype=np.float64).astype(np.int64)
+    has_state = state_num.notna().to_numpy(dtype=bool)
+
+    attempt_count = (
+        merged["attempt_count"].fillna(0).to_numpy(dtype=np.float64).astype(np.int64)
+    )
+    has_attempt = attempt_count > 0
+    view_count = (
+        merged["view_count"].fillna(0).to_numpy(dtype=np.float64).astype(np.int64)
+    )
+    best_score = merged["best_score"].to_numpy(dtype=np.float64)
+    last_score = merged["last_score"].to_numpy(dtype=np.float64)
+    pass_raw = pd.to_numeric(module_col.map(pass_of), errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    has_pass = ~np.isnan(pass_raw)
+    has_best = ~np.isnan(best_score)
+
+    roles = (
+        module_col.map(role_of).astype("string").fillna("").to_numpy()
+        if role_of
+        else np.full(len(module_col), "", dtype=object)
+    )
+    completes_by_role = np.isin(roles, ATTEMPT_COMPLETES_ROLES)
+
+    is_quiz = is_quiz_type | has_attempt
+    state_pass = has_state & (state_int == _COMPLETE_PASS)
+    state_fail = has_state & ((state_int == _COMPLETE_FAIL) | (state_int == _COMPLETE_FAIL_HIDDEN))
+    state_complete = has_state & (state_int == _COMPLETE)
+
+    rebuilt_pass = has_attempt & has_pass & has_best & (best_score >= pass_raw - _SCORE_TOLERANCE)
+    rebuilt_fail = has_attempt & has_pass & has_best & ~rebuilt_pass
+    rebuilt_status = np.select(
+        [rebuilt_pass, rebuilt_fail, has_attempt & completes_by_role, has_attempt],
+        [STATUS_PASSED, STATUS_FAILED, STATUS_COMPLETED, STATUS_ATTEMPTED],
+        default=STATUS_VIEWED,
+    )
+
+    quiz_status = np.select(
+        [
+            state_pass,
+            state_fail,
+            state_complete & has_attempt & ~has_pass,
+            has_attempt,
+        ],
+        [STATUS_PASSED, STATUS_FAILED, STATUS_COMPLETED, rebuilt_status],
+        default=STATUS_VIEWED,
+    )
+    quiz_source = np.select(
+        [state_pass | state_fail | (state_complete & has_attempt & ~has_pass), has_attempt],
+        [SOURCE_COMPLETION, SOURCE_ATTEMPTS],
+        default=SOURCE_VIEWS,
+    )
+    other_status = np.select(
+        [state_complete, state_pass, state_fail],
+        [STATUS_COMPLETED, STATUS_PASSED, STATUS_FAILED],
+        default=STATUS_VIEWED,
+    )
+    other_source = np.where(
+        state_complete | state_pass | state_fail, SOURCE_COMPLETION, SOURCE_VIEWS
+    )
+
+    status = np.where(is_quiz, quiz_status, other_status)
+    source = np.where(is_quiz, quiz_source, other_source)
+    disagreements = int(
+        (
+            is_quiz
+            & (source == SOURCE_COMPLETION)
+            & has_attempt
+            & has_pass
+            & has_best
+            & (rebuilt_status != status)
+        ).sum()
+    )
+
+    completed_times = merged["completed"].where(has_state & (state_int != 0))
+    frame = pd.DataFrame(
+        {
+            "learner_id": merged["learner_id"].astype(str),
+            "course_module_id": module_col,
+            "activity_type": activity_type.where(activity_type.notna(), None),
+            "status": status,
+            "status_source": source,
+            "view_count": view_count,
+            "first_viewed_at": _iso_series(merged["first"]),
+            "last_viewed_at": _iso_series(merged["last"]),
+            "attempt_count": attempt_count,
+            "last_attempt_at": _iso_series(merged["last_attempt"]),
+            "last_score": last_score,
+            "best_score": best_score,
+            "pass_fraction": np.where(is_quiz_type, pass_raw, np.nan),
+            "completion_state": pd.Series(state_num, dtype="Int64"),
+            "completed_at": _iso_series(completed_times),
+        },
+        columns=ACTIVITY_STATE_COLUMNS,
+    )
     frame = frame.sort_values(keys, kind="mergesort").reset_index(drop=True)
     return frame, disagreements
 
@@ -345,7 +416,7 @@ def build_quiz_attempt_history(quizzes, activities):
     if missing.any():
         numbered = history.groupby(["learner_id", "course_module_id"]).cumcount() + 1
         history.loc[missing, "attempt"] = numbered[missing].astype("Int64")
-    history["finished_at"] = history["finished"].map(_iso)
+    history["finished_at"] = _iso_series(history["finished"])
     passed = history["normalized_score"] + _SCORE_TOLERANCE >= history["pass_fraction"]
     # Unknown when the quiz has no pass mark or the attempt is not graded yet.
     history["passed"] = passed.astype("Int64").where(

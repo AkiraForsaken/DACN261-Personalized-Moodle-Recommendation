@@ -1,5 +1,6 @@
 """Moodle participation and completion summaries."""
 
+import numpy as np
 import pandas as pd
 
 from .events import LEARNING_CATEGORIES, is_learning_event, utc_times
@@ -42,9 +43,8 @@ def build_engagement(
     if not learner_ids:
         return pd.DataFrame(columns=ENGAGEMENT_COLUMNS)
 
-    event_counts = _event_summary(events)
-    if not quizzes.empty:
-        _add_quiz_activity(event_counts, quizzes)
+    event_df = _event_summary(events)
+    quiz_df = _quiz_summary(quizzes)
     trackable = activities
     if "completion_tracking" in trackable:
         trackable = trackable[
@@ -55,128 +55,209 @@ def build_engagement(
         if "course_module_id" in trackable and "completion_tracking" in trackable
         else 0
     )
-    completion_summary = (
-        _completion_summary(completions, trackable) if completion_tracking_available else {}
+    completion_df = (
+        _completion_summary(completions, trackable)
+        if completion_tracking_available
+        else pd.DataFrame(
+            columns=["completed_activity_count", "observed_trackable_activity_count"]
+        )
     )
-    cutoff_of = _cutoffs(generated_at if as_of is None else as_of)
 
-    rows = []
-    for learner_id in sorted(learner_ids):
-        event = event_counts.get(learner_id, {})
-        learner_completion = completion_summary.get(learner_id)
-        completed_count = (
-            int(learner_completion["completed_activity_count"])
-            if learner_completion
-            else None
+    ordered_ids = sorted(learner_ids)
+    index = pd.Index(ordered_ids, name="learner_id")
+    has_events = index.isin(event_df.index) if not event_df.empty else np.zeros(len(index), dtype=bool)
+    has_quizzes = index.isin(quiz_df.index) if not quiz_df.empty else np.zeros(len(index), dtype=bool)
+    has_completions = (
+        index.isin(completion_df.index)
+        if not completion_df.empty
+        else np.zeros(len(index), dtype=bool)
+    )
+    has_data = has_events | has_quizzes | has_completions
+
+    aligned_events = event_df.reindex(index)
+    aligned_quizzes = quiz_df.reindex(index)
+    aligned_completions = completion_df.reindex(index)
+
+    has_session_col = not events.empty and "session_id" in events
+    if has_session_col:
+        active_sessions = (
+            aligned_events["active_session_count"].fillna(0).to_numpy(dtype=np.int64)
         )
-        tracked_count = (
-            int(learner_completion["observed_trackable_activity_count"])
-            if learner_completion
-            else 0
+    else:
+        # Original semantics: learners with events get None when session_id is
+        # absent; learners without events default to 0.
+        raw_sessions = pd.Series(0.0, index=index, dtype=np.float64)
+        raw_sessions.loc[has_events] = np.nan
+        active_sessions = raw_sessions.to_numpy(dtype=np.float64)
+
+    total_learning = (
+        aligned_events["total_learning_events"].fillna(0).to_numpy(dtype=np.int64)
+    )
+    total_views = (
+        aligned_events["total_activity_views"].fillna(0).to_numpy(dtype=np.int64)
+    )
+    event_time = (
+        aligned_events["estimated_learning_time_seconds"]
+        .fillna(0)
+        .to_numpy(dtype=np.int64)
+    )
+    quiz_time = (
+        aligned_quizzes["quiz_duration_seconds"].fillna(0).to_numpy(dtype=np.int64)
+    )
+    total_time = event_time + quiz_time
+
+    ev_first = aligned_events["first_ts"]
+    ev_last = aligned_events["last_ts"]
+    q_first = aligned_quizzes["q_first"]
+    q_last = aligned_quizzes["q_last"]
+    first_ts = ev_first.where(ev_first.notna(), q_first)
+    both_first = ev_first.notna() & q_first.notna()
+    if both_first.any():
+        first_ts = first_ts.where(~both_first | (ev_first <= q_first), q_first)
+    last_ts = ev_last.where(ev_last.notna(), q_last)
+    both_last = ev_last.notna() & q_last.notna()
+    if both_last.any():
+        last_ts = last_ts.where(~both_last | (ev_last >= q_last), q_last)
+
+    obs_start = [None if pd.isna(ts) else ts.isoformat() for ts in first_ts]
+    obs_end = [None if pd.isna(ts) else ts.isoformat() for ts in last_ts]
+
+    cutoff_series = _cutoff_series(index, generated_at if as_of is None else as_of)
+    valid_days = last_ts.notna() & cutoff_series.notna()
+    days_since = np.full(len(index), np.nan, dtype=np.float64)
+    if valid_days.any():
+        delta_days = (
+            (cutoff_series[valid_days] - last_ts[valid_days]).dt.total_seconds()
+            / 86400.0
         )
-        rate = float(completed_count / tracked_count) if tracked_count else None
-        # Moodle's own notion of progress: completed / every activity in the
-        # course that tracks completion (not only those the learner touched).
-        progress = (
-            float(completed_count / course_trackable_count)
-            if completed_count is not None and course_trackable_count
-            else None
+        days_since[valid_days.to_numpy()] = np.maximum(0.0, delta_days.to_numpy(dtype=np.float64))
+
+    completed_col = aligned_completions["completed_activity_count"].to_numpy(dtype=np.float64)
+    tracked_col = aligned_completions["observed_trackable_activity_count"].fillna(0).to_numpy(dtype=np.float64)
+    topic_rate = np.where(
+        tracked_col > 0,
+        completed_col / np.where(tracked_col > 0, tracked_col, 1.0),
+        np.nan,
+    )
+    if course_trackable_count:
+        course_progress = np.where(
+            has_completions, completed_col / float(course_trackable_count), np.nan
         )
-        last_active = event.get("last_active_at")
-        cutoff = cutoff_of(learner_id)
-        days_since = (
-            max(0.0, (cutoff - pd.Timestamp(last_active)).total_seconds() / 86400)
-            if last_active and cutoff is not None and not pd.isna(cutoff)
-            else None
-        )
-        # Activity seen only through completion records still counts as data.
-        has_data = learner_id in event_counts or learner_completion is not None
-        rows.append(
-            {
-                "learner_id": learner_id,
-                "active_session_count": event.get("active_session_count", 0),
-                "total_learning_events": event.get("total_learning_events", 0),
-                "total_activity_views": event.get("total_activity_views", 0),
-                "estimated_learning_time_seconds": event.get(
-                    "estimated_learning_time_seconds", 0
-                ),
-                "completed_activity_count": completed_count if learner_completion else None,
-                "topic_completion_rate": rate,
-                "course_progress": progress,
-                "last_active_at": last_active,
-                "days_since_last_activity": days_since,
-                "observation_start": event.get("observation_start"),
-                "observation_end": event.get("observation_end"),
-                "engagement_status": (
-                    "available"
-                    if has_data and completion_tracking_available
-                    else "partial" if has_data else "unavailable"
-                ),
-                "generated_at": generated_at,
-            }
-        )
-    return pd.DataFrame(rows, columns=ENGAGEMENT_COLUMNS)
+    else:
+        course_progress = np.full(len(index), np.nan, dtype=np.float64)
+
+    status = np.select(
+        [has_data & completion_tracking_available, has_data],
+        ["available", "partial"],
+        default="unavailable",
+    )
+
+    return pd.DataFrame(
+        {
+            "learner_id": ordered_ids,
+            "active_session_count": active_sessions,
+            "total_learning_events": total_learning,
+            "total_activity_views": total_views,
+            "estimated_learning_time_seconds": total_time,
+            "completed_activity_count": pd.Series(completed_col, dtype="Int64"),
+            "topic_completion_rate": topic_rate,
+            "course_progress": course_progress,
+            "last_active_at": obs_end,
+            "days_since_last_activity": days_since,
+            "observation_start": obs_start,
+            "observation_end": obs_end,
+            "engagement_status": status,
+            "generated_at": generated_at,
+        },
+        columns=ENGAGEMENT_COLUMNS,
+    )
 
 
 def _event_summary(events):
-    """learner_id -> sessions, event counts, event time and first/last event."""
-    summary = {}
+    """DataFrame indexed by str learner_id with event counts, event time, first/last ts."""
+    empty_cols = [
+        "active_session_count",
+        "total_learning_events",
+        "total_activity_views",
+        "estimated_learning_time_seconds",
+        "first_ts",
+        "last_ts",
+    ]
     if events.empty:
-        return summary
-    for learner_id, group in events.groupby("learner_id"):
-        categories = group.get("event_category", pd.Series(dtype="string")).astype("string")
-        sessions = group["session_id"].nunique() if "session_id" in group else None
-        valid = utc_times(group, "timestamp_unix", "timestamp").dropna()
-        first = valid.min().isoformat() if not valid.empty else None
-        last = valid.max().isoformat() if not valid.empty else None
-        summary[str(learner_id)] = {
-            "active_session_count": None if sessions is None else int(sessions),
-            "total_learning_events": int(is_learning_event(group).sum()),
-            "total_activity_views": int(categories.eq("content_view").sum()),
-            "estimated_learning_time_seconds": _estimated_event_time(group),
-            "last_active_at": last,
-            "observation_start": first,
-            "observation_end": last,
-        }
-    return summary
+        return pd.DataFrame(columns=empty_cols)
+    work = pd.DataFrame(index=events.index)
+    work["_lid"] = events["learner_id"].astype(str)
+    work["_ts"] = utc_times(events, "timestamp_unix", "timestamp")
+    work["_learning"] = is_learning_event(events).fillna(False).astype(np.int64)
+    if "event_category" in events:
+        categories = events["event_category"].astype("string")
+        work["_views"] = categories.eq("content_view").fillna(False).astype(np.int64)
+    else:
+        work["_views"] = 0
+    work["_event_time"] = _estimated_event_time_series(events)
+    agg_spec = {
+        "total_learning_events": ("_learning", "sum"),
+        "total_activity_views": ("_views", "sum"),
+        "estimated_learning_time_seconds": ("_event_time", "sum"),
+        "first_ts": ("_ts", "min"),
+        "last_ts": ("_ts", "max"),
+    }
+    if "session_id" in events:
+        work["session_id"] = events["session_id"]
+        agg_spec["active_session_count"] = ("session_id", "nunique")
+    grouped = work.groupby("_lid", sort=False).agg(**agg_spec)
+    grouped["estimated_learning_time_seconds"] = grouped[
+        "estimated_learning_time_seconds"
+    ].astype(np.int64)
+    if "active_session_count" not in grouped:
+        grouped["active_session_count"] = np.nan
+    return grouped[empty_cols]
 
 
-def _add_quiz_activity(summary, quizzes):
-    """Add quiz durations to the learning time and widen the observed period
-    to the quiz finish times (in place)."""
-    if "duration_seconds" in quizzes:
-        durations = pd.to_numeric(quizzes["duration_seconds"], errors="coerce").fillna(0)
-        for learner_id, indices in quizzes.groupby("learner_id").groups.items():
-            current = summary.setdefault(str(learner_id), {})
-            current["estimated_learning_time_seconds"] = current.get(
-                "estimated_learning_time_seconds", 0
-            ) + int(durations.loc[indices].sum())
-    if "finish_time_unix" not in quizzes and "finish_time" not in quizzes:
-        return
-    for learner_id, group in quizzes.groupby("learner_id"):
-        times = utc_times(group, "finish_time_unix", "finish_time").dropna()
-        if times.empty:
-            continue
-        current = summary.setdefault(str(learner_id), {})
-        last = current.get("last_active_at")
-        first = current.get("observation_start")
-        current["last_active_at"] = (
-            max(pd.Timestamp(last), times.max()) if last else times.max()
-        ).isoformat()
-        current["observation_start"] = (
-            min(pd.Timestamp(first), times.min()) if first else times.min()
-        ).isoformat()
-        current["observation_end"] = current["last_active_at"]
+def _quiz_summary(quizzes):
+    """DataFrame indexed by str learner_id with quiz duration and min/max finish ts."""
+    cols = ["quiz_duration_seconds", "q_first", "q_last"]
+    if quizzes.empty:
+        return pd.DataFrame(columns=cols)
+    has_duration = "duration_seconds" in quizzes
+    has_times = "finish_time_unix" in quizzes or "finish_time" in quizzes
+    if not has_duration and not has_times:
+        return pd.DataFrame(columns=cols)
+    work = pd.DataFrame(index=quizzes.index)
+    work["_lid"] = quizzes["learner_id"].astype(str)
+    if has_duration:
+        work["_duration"] = pd.to_numeric(
+            quizzes["duration_seconds"], errors="coerce"
+        ).fillna(0)
+    else:
+        work["_duration"] = 0.0
+    if has_times:
+        work["_ts"] = utc_times(quizzes, "finish_time_unix", "finish_time")
+    else:
+        work["_ts"] = pd.Series(pd.NaT, index=quizzes.index, dtype="datetime64[ns, UTC]")
+    grouped = work.groupby("_lid", sort=False).agg(
+        quiz_duration_seconds=("_duration", "sum"),
+        q_first=("_ts", "min"),
+        q_last=("_ts", "max"),
+    )
+    if not has_duration:
+        # Original _add_quiz_activity only adds learners with at least one
+        # valid finish time when duration_seconds is absent.
+        grouped = grouped[grouped["q_first"].notna()]
+    grouped["quiz_duration_seconds"] = grouped["quiz_duration_seconds"].astype(np.int64)
+    return grouped[cols]
 
 
 def _completion_summary(completions, trackable):
-    """learner_id -> completed and observed counts over trackable activities."""
+    """DataFrame indexed by str learner_id with completed and observed counts."""
+    cols = ["completed_activity_count", "observed_trackable_activity_count"]
     if (
         completions.empty
-        or not {"learner_id", "course_module_id", "completion_state"} <= set(completions.columns)
+        or not {"learner_id", "course_module_id", "completion_state"}
+        <= set(completions.columns)
         or "course_module_id" not in trackable
     ):
-        return {}
+        return pd.DataFrame(columns=cols)
     tracked = completions.merge(
         trackable[["course_module_id"]].drop_duplicates(),
         on="course_module_id",
@@ -186,50 +267,55 @@ def _completion_summary(completions, trackable):
     # count an activity twice and push the rate above 1).
     tracked = tracked.drop_duplicates(["learner_id", "course_module_id"], keep="last")
     if tracked.empty:
-        return {}
-    tracked["_complete"] = pd.to_numeric(tracked["completion_state"], errors="coerce").isin([1, 2])
-    counts = tracked.groupby("learner_id").agg(
+        return pd.DataFrame(columns=cols)
+    tracked["_complete"] = (
+        pd.to_numeric(tracked["completion_state"], errors="coerce")
+        .isin([1, 2])
+        .astype(np.int64)
+    )
+    return tracked.groupby("learner_id", sort=False).agg(
         completed_activity_count=("_complete", "sum"),
         observed_trackable_activity_count=("course_module_id", "nunique"),
-    )
-    return {str(learner): row for learner, row in counts.to_dict("index").items()}
+    )[cols]
 
 
-def _cutoffs(value):
-    """learner_id -> the moment days-since-last-activity is measured at.
-
-    ``value`` is one moment (unix seconds, as int, float or digit string, or
-    a date string) or a dict of unix seconds per learner.
-    """
+def _cutoff_series(index, value):
+    """Series of UTC cutoff Timestamps aligned to ``index``."""
     if isinstance(value, dict):
         per_learner = {
             str(key): pd.to_datetime(moment, unit="s", utc=True)
             for key, moment in value.items()
         }
-        return per_learner.get
+        return pd.Series(
+            [per_learner.get(lid, pd.NaT) for lid in index], index=index
+        ).dt.tz_convert("UTC") if per_learner else pd.Series(
+            pd.NaT, index=index, dtype="datetime64[ns, UTC]"
+        )
     if isinstance(value, (int, float)):
         moment = pd.to_datetime(value, unit="s", utc=True)
     elif isinstance(value, str) and value.strip().lstrip("-").isdigit():
         moment = pd.to_datetime(int(value), unit="s", utc=True)
     else:
         moment = pd.to_datetime(value, errors="coerce", utc=True)
-    return lambda learner_id: moment
+    return pd.Series(moment, index=index)
 
 
-def _estimated_event_time(events, max_delta_seconds=1800):
-    """Sum bounded learning-event gaps; quiz duration is added separately."""
+def _estimated_event_time_series(events, max_delta_seconds=1800):
+    """Bounded learning-event gaps per row; quiz duration is added separately."""
     if "seconds_since_prev_event" not in events:
-        return 0
-    category = events.get(
-        "event_category", pd.Series(index=events.index, dtype="string")
+        return pd.Series(0.0, index=events.index, dtype=np.float64)
+    category = (
+        events["event_category"].astype("string")
+        if "event_category" in events
+        else pd.Series(index=events.index, dtype="string")
     )
     learning = (
         pd.to_numeric(events["is_learning_event"], errors="coerce").eq(1)
         if "is_learning_event" in events
-        else category.isin(LEARNING_CATEGORIES)
+        else category.isin(LEARNING_CATEGORIES).fillna(False)
     )
     deltas = pd.to_numeric(events["seconds_since_prev_event"], errors="coerce")
     valid = learning & deltas.gt(0) & deltas.le(max_delta_seconds)
     if "event_category" in events:
-        valid &= category.isin(LEARNING_CATEGORIES)
-    return int(deltas.loc[valid].sum())
+        valid &= category.isin(LEARNING_CATEGORIES).fillna(False)
+    return deltas.where(valid, 0.0)

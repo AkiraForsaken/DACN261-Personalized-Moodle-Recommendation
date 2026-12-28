@@ -149,18 +149,15 @@ def summarize_skills(states, kc_skill_map, mapping_version=UNVERSIONED_MAPPING):
     ].copy()
     if mapped.empty:
         return pd.DataFrame(columns=SKILL_SUMMARY_COLUMNS)
+    status = mapped["state_status"]
+    mapped["_is_estimated"] = status.eq("estimated").fillna(False).astype("int64")
+    mapped["_is_cold_start"] = status.eq("cold_start").fillna(False).astype("int64")
     summary = mapped.groupby(
         ["learner_id", "skill_id", "skill_name", "kc_dimension"], as_index=False
     ).agg(
         kc_count=("kc_id", "nunique"),
-        estimated_kc_count=(
-            "state_status",
-            lambda values: values.eq("estimated").sum(),
-        ),
-        cold_start_kc_count=(
-            "state_status",
-            lambda values: values.eq("cold_start").sum(),
-        ),
+        estimated_kc_count=("_is_estimated", "sum"),
+        cold_start_kc_count=("_is_cold_start", "sum"),
         mean_predicted_correctness=("predicted_correctness", "mean"),
         mean_observed_accuracy=("observed_accuracy", "mean"),
         total_attempt_count=("attempt_count", "sum"),

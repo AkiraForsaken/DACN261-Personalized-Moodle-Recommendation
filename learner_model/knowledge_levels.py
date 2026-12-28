@@ -19,6 +19,7 @@ rather than remaining trapped below a lifetime ratio. Thresholds (3 answers,
 in Phase 2.
 """
 
+import numpy as np
 import pandas as pd
 
 from .config import (
@@ -71,33 +72,48 @@ def levels_of(states):
     """A Series with the level of every row of a learner-KC state frame."""
     if states.empty:
         return pd.Series([], dtype="object", index=states.index)
-    observed_col = pd.to_numeric(states["observed_accuracy"], errors="coerce")
-    if "predicted_correctness" in states.columns:
-        predicted_col = pd.to_numeric(states["predicted_correctness"], errors="coerce")
-    else:
-        predicted_col = pd.Series([None] * len(states), index=states.index)
-    return pd.Series(
-        [
-            knowledge_level(attempts, observed, predicted)
-            for attempts, observed, predicted in zip(
-                states["attempt_count"], observed_col, predicted_col
-            )
-        ],
-        index=states.index,
-        dtype="object",
+    attempts = (
+        pd.to_numeric(states["attempt_count"], errors="coerce")
+        .fillna(0)
+        .to_numpy(dtype=np.float64)
+        .astype(np.int64)
     )
+    observed = pd.to_numeric(states["observed_accuracy"], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    if "predicted_correctness" in states.columns:
+        predicted = pd.to_numeric(
+            states["predicted_correctness"], errors="coerce"
+        ).to_numpy(dtype=np.float64)
+    else:
+        predicted = np.full(len(states), np.nan, dtype=np.float64)
+    score = np.where(np.isnan(predicted), observed, predicted)
+    result = np.select(
+        [
+            attempts == 0,
+            (attempts < MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN) | np.isnan(score),
+            score < LOW_PREDICTED_CORRECTNESS,
+            score < HIGH_PREDICTED_CORRECTNESS,
+        ],
+        [
+            LEVEL_NOT_ASSESSED,
+            LEVEL_STARTED,
+            LEVEL_WEAK,
+            LEVEL_DEVELOPING,
+        ],
+        default=LEVEL_STRONG,
+    )
+    return pd.Series(result, index=states.index, dtype="object")
 
 
 def level_counts(states, keys):
     """Per group of ``keys``: how many KCs sit at each level (columns LEVEL_COUNT_COLUMNS)."""
     if states.empty:
         return pd.DataFrame(columns=[*keys, *LEVEL_COUNT_COLUMNS])
-    levels = states[keys].assign(_level=levels_of(states))
-    counts = (
-        pd.crosstab([levels[key] for key in keys], levels["_level"])
-        .reindex(columns=list(KNOWLEDGE_LEVELS), fill_value=0)
-        .rename(columns=lambda level: f"{level}_kc_count")
-        .reset_index()
-    )
-    counts.columns.name = None
-    return counts[[*keys, *LEVEL_COUNT_COLUMNS]]
+    levels = levels_of(states).to_numpy()
+    frame = states[list(keys)].copy()
+    for level in KNOWLEDGE_LEVELS:
+        frame[f"{level}_kc_count"] = (levels == level).astype(np.int64)
+    return frame.groupby(list(keys), sort=True, dropna=True, as_index=False)[
+        LEVEL_COUNT_COLUMNS
+    ].sum()

@@ -175,16 +175,15 @@ def summarize_dimensions(states):
             ]
         )
 
+    status = states["state_status"]
+    work = states.assign(
+        _is_estimated=status.eq("estimated").fillna(False).astype("int64"),
+        _is_cold_start=status.eq("cold_start").fillna(False).astype("int64"),
+    )
     aggregate_fields = {
         "kc_count": ("kc_id", "nunique"),
-        "estimated_kc_count": (
-            "state_status",
-            lambda values: values.eq("estimated").sum(),
-        ),
-        "cold_start_kc_count": (
-            "state_status",
-            lambda values: values.eq("cold_start").sum(),
-        ),
+        "estimated_kc_count": ("_is_estimated", "sum"),
+        "cold_start_kc_count": ("_is_cold_start", "sum"),
         "mean_predicted_correctness": ("predicted_correctness", "mean"),
         "mean_observed_accuracy": ("observed_accuracy", "mean"),
         "total_attempt_count": ("attempt_count", "sum"),
@@ -194,7 +193,7 @@ def summarize_dimensions(states):
     else:
         aggregate_fields["knowledge_snapshot_at"] = ("last_attempt_at", "max")
     keys = ["learner_id", "kc_dimension"]
-    result = states.groupby(keys, dropna=False).agg(**aggregate_fields).reset_index()
+    result = work.groupby(keys, dropna=False).agg(**aggregate_fields).reset_index()
     result = result.merge(level_counts(states, keys), on=keys, how="left")
     snapshot = result.pop("knowledge_snapshot_at")
     result["knowledge_snapshot_at"] = snapshot

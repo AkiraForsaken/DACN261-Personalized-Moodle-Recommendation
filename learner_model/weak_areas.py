@@ -18,6 +18,7 @@ shared prior in stages 1–2) still stay insufficient_evidence so unseen KCs
 are never spuriously flagged.
 """
 
+import numpy as np
 import pandas as pd
 
 from .config import (
@@ -25,7 +26,7 @@ from .config import (
     MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN,
     UNVERSIONED_MAPPING,
 )
-from .knowledge_levels import knowledge_level
+from .knowledge_levels import levels_of
 from .schemas import WEAK_AREA_COLUMNS
 
 CONCERN_STATUSES = (
@@ -92,45 +93,165 @@ def identify_weak_areas(
     states, generated_at, mapping_version=UNVERSIONED_MAPPING, kc_names=None
 ):
     """Classify KC-level concerns from the KT knowledge state and direct evidence count."""
+    if states.empty:
+        return pd.DataFrame(columns=WEAK_AREA_COLUMNS)
     kc_names = kc_names or {}
-    rows = []
-    answered = (
-        pd.to_numeric(states["attempt_count"], errors="coerce").fillna(0)
-        .groupby(states["learner_id"].astype(str)).sum()
-        if len(states) and "attempt_count" in states
-        else pd.Series(dtype=float)
+    n = len(states)
+    low_threshold = LOW_PREDICTED_CORRECTNESS
+    min_attempts = MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN
+    low_pred = f"{low_threshold:.2f}"
+
+    if "attempt_count" in states:
+        attempt_num = pd.to_numeric(states["attempt_count"], errors="coerce").fillna(0)
+    else:
+        attempt_num = pd.Series(0.0, index=states.index, dtype=np.float64)
+    attempts = attempt_num.to_numpy(dtype=np.float64).astype(np.int64)
+
+    if "evidence_count" in states:
+        evidence = (
+            pd.to_numeric(states["evidence_count"], errors="coerce")
+            .fillna(0)
+            .to_numpy(dtype=np.float64)
+            .astype(np.int64)
+        )
+    else:
+        evidence = np.zeros(n, dtype=np.int64)
+
+    if "observed_accuracy" in states:
+        observed = pd.to_numeric(states["observed_accuracy"], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+    else:
+        observed = np.full(n, np.nan, dtype=np.float64)
+
+    if "predicted_correctness" in states:
+        predicted = pd.to_numeric(
+            states["predicted_correctness"], errors="coerce"
+        ).to_numpy(dtype=np.float64)
+    else:
+        predicted = np.full(n, np.nan, dtype=np.float64)
+
+    learner_str = states["learner_id"].astype(str)
+    if "attempt_count" in states:
+        answered_by_learner = attempt_num.groupby(learner_str).sum()
+        learner_answered = learner_str.map(answered_by_learner).to_numpy(dtype=np.float64)
+    else:
+        learner_answered = np.zeros(n, dtype=np.float64)
+
+    if "estimator_phase" in states:
+        phase_num = pd.to_numeric(states["estimator_phase"], errors="coerce")
+        known_phase = phase_num.notna().to_numpy()
+        phase_int = phase_num.fillna(-1).to_numpy(dtype=np.float64).astype(np.int64)
+        is_shared_prior = (
+            (attempts == 0)
+            & known_phase
+            & ((phase_int == 1) | (phase_int == 2) | (learner_answered == 0))
+        )
+    else:
+        is_shared_prior = np.zeros(n, dtype=bool)
+
+    has_pred = ~np.isnan(predicted)
+    has_obs = ~np.isnan(observed)
+    score = np.where(has_pred, predicted, observed)
+    has_score = ~np.isnan(score)
+    in_evidence_zone = (attempts >= min_attempts) & has_score
+
+    concern_status = np.select(
+        [
+            in_evidence_zone & (score < low_threshold),
+            in_evidence_zone,
+            is_shared_prior,
+            has_pred & (predicted < low_threshold),
+        ],
+        [
+            "evidence_based_concern",
+            "no_current_concern",
+            "insufficient_evidence",
+            "prediction_based_concern",
+        ],
+        default="insufficient_evidence",
     )
-    for state in states.itertuples(index=False):
-        attempts = _count(getattr(state, "attempt_count", 0))
-        evidence = _count(getattr(state, "evidence_count", 0))
-        observed = getattr(state, "observed_accuracy", None)
-        predicted = getattr(state, "predicted_correctness", None)
-        observed = None if observed is None or pd.isna(observed) else float(observed)
-        predicted = (
-            None if predicted is None or pd.isna(predicted) else float(predicted)
+
+    # Exact reason strings using CPython float formatting to preserve parity.
+    shared_reason = (
+        "No answers on this KC yet; the estimate is the cold-start prior shared "
+        "by every new learner, not a signal about this learner"
+    )
+    cold_basis = "no direct attempts (cold-start)"
+    reasons = [shared_reason] * n
+    att_list = attempts.tolist()
+    obs_list = observed.tolist()
+    pred_list = predicted.tolist()
+    score_list = score.tolist()
+    ev_zone_list = in_evidence_zone.tolist()
+    shared_list = is_shared_prior.tolist()
+    has_pred_list = has_pred.tolist()
+    has_obs_list = has_obs.tolist()
+    for i in range(n):
+        att = att_list[i]
+        if ev_zone_list[i]:
+            s = score_list[i]
+            metric = "Estimated understanding" if has_pred_list[i] else "Observed accuracy"
+            obs_note = f" (observed accuracy {obs_list[i]:.3f})" if has_obs_list[i] else ""
+            if s < low_threshold:
+                reasons[i] = (
+                    f"{metric} {s:.3f} is below {low_pred} "
+                    f"after {att} direct attempts{obs_note}"
+                )
+            else:
+                reasons[i] = (
+                    f"{metric} {s:.3f} is at or above {low_pred} "
+                    f"after {att} direct attempts{obs_note}"
+                )
+        elif shared_list[i]:
+            continue
+        else:
+            basis = (
+                cold_basis
+                if att == 0
+                else f"only {att} direct attempt(s), fewer than {min_attempts}"
+            )
+            if has_pred_list[i] and pred_list[i] < low_threshold:
+                reasons[i] = (
+                    f"Estimated understanding {pred_list[i]:.3f} is below {low_pred}; {basis}. "
+                    "Early model estimate with limited direct evidence"
+                )
+            elif not has_pred_list[i]:
+                reasons[i] = f"{basis[0].upper()}{basis[1:]} and no prediction available"
+            else:
+                reasons[i] = (
+                    f"{basis[0].upper()}{basis[1:]}; estimated understanding {pred_list[i]:.3f} "
+                    f"is not below {low_pred}, so no concern is raised"
+                )
+
+    kc_values = states["kc_id"].tolist()
+    entity_names = (
+        [kc_names.get(str(kc_id), kc_id) for kc_id in kc_values]
+        if kc_names
+        else kc_values
+    )
+    level_input = states
+    if "attempt_count" not in states or "observed_accuracy" not in states:
+        level_input = states.assign(
+            attempt_count=attempt_num,
+            observed_accuracy=observed,
         )
-        phase = getattr(state, "estimator_phase", None)
-        known_phase = phase is not None and not pd.isna(phase)
-        is_shared_prior = attempts == 0 and known_phase and (
-            int(phase) in (1, 2) or answered.get(str(state.learner_id), 0) == 0
-        )
-        concern_status, reason = _classify(
-            attempts, observed, predicted, is_shared_prior
-        )
-        rows.append(
-            {
-                "learner_id": state.learner_id,
-                "entity_type": "kc",
-                "entity_id": state.kc_id,
-                "entity_name": kc_names.get(str(state.kc_id), state.kc_id),
-                "concern_status": concern_status,
-                "knowledge_level": knowledge_level(attempts, observed, predicted),
-                "observed_accuracy": observed,
-                "predicted_correctness": predicted,
-                "evidence_count": evidence,
-                "reason": reason,
-                "mapping_version": mapping_version,
-                "generated_at": generated_at,
-            }
-        )
-    return pd.DataFrame(rows, columns=WEAK_AREA_COLUMNS)
+    levels = levels_of(level_input).to_numpy()
+
+    return pd.DataFrame(
+        {
+            "learner_id": states["learner_id"].to_numpy(),
+            "entity_type": "kc",
+            "entity_id": states["kc_id"].to_numpy(),
+            "entity_name": entity_names,
+            "concern_status": concern_status,
+            "knowledge_level": levels,
+            "observed_accuracy": observed,
+            "predicted_correctness": predicted,
+            "evidence_count": evidence,
+            "reason": reasons,
+            "mapping_version": mapping_version,
+            "generated_at": generated_at,
+        },
+        columns=WEAK_AREA_COLUMNS,
+    )
