@@ -1,15 +1,17 @@
-"""Command line: python -m course_workspace <show|list|migrate>.
+"""Command line: python -m course_workspace <show|list|migrate|doctor>.
 
     show     the folders of one course's workspace
     list     every course workspace on this machine
     migrate  move the pre-workspace artifacts of one course into its workspace
              (dry run unless --apply)
+    doctor   run read-only diagnostic checks on one course workspace
 """
 
 import argparse
 import json
 
 from . import add_course_arguments, default_root, workspace_from_args
+from . import doctor as diagnostics
 from . import migrate as migration
 
 
@@ -26,6 +28,9 @@ def main(argv=None):
     mig = commands.add_parser("migrate", help="move old project-level artifacts in")
     add_course_arguments(mig)
     mig.add_argument("--apply", action="store_true", help="move (default: only list)")
+    doc = commands.add_parser("doctor", help="run read-only diagnostic checks on one course")
+    add_course_arguments(doc)
+    doc.add_argument("--json", action="store_true", help="print report as JSON")
     args = parser.parse_args(argv)
 
     if args.command == "list":
@@ -42,6 +47,15 @@ def main(argv=None):
     if args.command == "show":
         for name, path in workspace.describe().items():
             print(f"{name:18} {path}")
+        return
+    if args.command == "doctor":
+        report = diagnostics.inspect_workspace(workspace)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(diagnostics.format_report(report))
+        if not report["ok"]:
+            raise SystemExit(1)
         return
     if not args.apply:
         moves = migration.plan(workspace)

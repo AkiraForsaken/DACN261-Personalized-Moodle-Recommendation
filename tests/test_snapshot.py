@@ -58,6 +58,26 @@ def test_roster_populations_validates_flags_and_conflicts(tmp_path):
     assert load_roster_populations(tmp_path) == {"7": REAL_POPULATION, "8": SIMULATED_POPULATION}
 
 
+@pytest.mark.parametrize(
+    "missing_id",
+    [None, float("nan"), pd.NA, "", "   "],
+)
+def test_roster_populations_rejects_missing_or_blank_learner_id(missing_id):
+    roster = pd.DataFrame([
+        {"learner_id": 7, "is_simulated": 0},
+        {"learner_id": missing_id, "is_simulated": 1},
+    ])
+    with pytest.raises(ValueError, match="learner_id"):
+        roster_populations(roster)
+
+
+def test_roster_populations_rejects_missing_id_from_csv_string_dtype(tmp_path):
+    roster_path = tmp_path / ROSTER_FILE
+    roster_path.write_text("learner_id,is_simulated\n7,0\n,1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="learner_id"):
+        load_roster_populations(tmp_path)
+
+
 def test_cohort_label():
     assert cohort_label([]) is None
     assert cohort_label([REAL_POPULATION, REAL_POPULATION]) == REAL_POPULATION

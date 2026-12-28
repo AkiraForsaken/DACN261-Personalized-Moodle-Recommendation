@@ -467,8 +467,10 @@ def _refuse_offline_workspace(data_dir):
         return
     collection = json.loads(path.read_text(encoding="utf-8"))
     if collection.get("offline_only"):
+        source = collection.get("source")
+        detail = f" ({source})" if source else ""
         raise ValueError(
-            f"{data_dir} is an offline replay workspace ({collection.get('source')}); "
+            f"{data_dir} is an offline replay workspace{detail}; "
             "its learners are not Moodle users and it is never published to Moodle."
         )
 

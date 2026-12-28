@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import os
 from collections import defaultdict
 from pathlib import Path
 
@@ -291,10 +292,15 @@ def _write_mapping_report(path, total, mapped, version, status):
         "unmapped_question_attempts": total - mapped,
         "mapping_version": version or "",
     }
-    with Path(path).open("w", newline="", encoding="utf-8") as destination:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Written beside the target, then swapped in: a reader never sees half a file.
+    temporary = path.with_name(f".{path.name}.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as destination:
         writer = csv.DictWriter(destination, fieldnames=MAPPING_REPORT_COLUMNS)
         writer.writeheader()
         writer.writerow(row)
+    os.replace(temporary, path)
 
 
 def collect_question_answer_events(

@@ -146,3 +146,25 @@ def test_challenge_section_does_not_overwrite_home_unit_of_kcs(workspace):
     states = _bundle(workspace, "kc_states.csv").set_index(["userid", "kc_id"])
     assert states.loc[(8, "KC1"), "unit_number"] == 1
     assert states.loc[(8, "KC1"), "topic"] == "Unit 1: Routines"
+
+
+def test_offline_workspace_error_omits_missing_source(tmp_path):
+    from moodle_sync.bundle import _refuse_offline_workspace
+
+    data_dir = tmp_path / "frozen"
+    data_dir.mkdir()
+    (data_dir / "collection_manifest.json").write_text(
+        json.dumps({"course_id": 13, "offline_only": True}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError) as exc_info:
+        _refuse_offline_workspace(data_dir)
+    message = str(exc_info.value)
+    assert "(None)" not in message
+    assert "offline replay workspace;" in message
+
+    (data_dir / "collection_manifest.json").write_text(
+        json.dumps({"course_id": 2001, "offline_only": True, "source": "ednet-kt3"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"offline replay workspace \(ednet-kt3\);"):
+        _refuse_offline_workspace(data_dir)

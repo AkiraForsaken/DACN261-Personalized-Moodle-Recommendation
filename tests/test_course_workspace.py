@@ -139,3 +139,81 @@ def test_fixture_export_is_consistent(tmp_path):
     assert set(pd.read_csv(data / "learner_roster.csv")["learner_id"]) == {8}
     assert set(pd.read_csv(data / "question_answer_events.csv")["learner_id"]) == {8}
     assert len(pd.read_csv(data / "activity_catalog.csv")) == 9  # structure stays complete
+
+
+def test_collect_completion_deduplicates_course_modules_viewed_rows(monkeypatch):
+    import sqlite3
+
+    from collector import collect_completion
+    from collector.config import t
+
+    db = sqlite3.connect(":memory:")
+    db.executescript(
+        f"""
+        CREATE TABLE {t('course_modules')} (id INTEGER, course INTEGER, deletioninprogress INTEGER);
+        CREATE TABLE {t('course_modules_completion')} (
+            userid INTEGER, coursemoduleid INTEGER, completionstate INTEGER,
+            overrideby INTEGER, timemodified INTEGER, timecompleted INTEGER
+        );
+        CREATE TABLE {t('course_modules_viewed')} (
+            userid INTEGER, coursemoduleid INTEGER, timecreated INTEGER
+        );
+        INSERT INTO {t('course_modules')} VALUES (101, 5, 0), (102, 5, 0), (201, 9, 0);
+        INSERT INTO {t('course_modules_completion')} VALUES (7, 101, 1, NULL, 500, 500);
+        INSERT INTO {t('course_modules_viewed')} VALUES
+            (7, 101, 100),
+            (7, 101, 200),
+            (7, 101, 300),
+            (7, 102, 150),
+            (7, 102, 250),
+            (7, 201, 50);
+        """
+    )
+    written = {}
+    monkeypatch.setattr(collect_completion, "table_exists", lambda *_: True)
+    monkeypatch.setattr(
+        collect_completion,
+        "existing_columns",
+        lambda *_: {"completionstate", "overrideby", "timemodified", "timecompleted"},
+    )
+    monkeypatch.setattr(
+        collect_completion,
+        "write_csv",
+        lambda name, rows, columns: written.update({name: list(rows)}),
+    )
+    catalog = [
+        {"course_module_id": 101, "activity_type": "lesson", "activity_name": "L1", "topic": "U1", "sequence": 1},
+        {"course_module_id": 102, "activity_type": "lesson", "activity_name": "L2", "topic": "U1", "sequence": 2},
+    ]
+
+    rows = collect_completion.collect_course_modules_completion(db.cursor(), 5, catalog, {7})
+    assert [(r["learner_id"], r["course_module_id"], r["viewed"]) for r in rows] == [
+        (7, 101, 1),
+        (7, 102, 1),
+    ]
+    assert len(written["course_modules_completion.csv"]) == 2
+    assert rows[1]["time_modified_unix"] == 150  # MIN(timecreated)
+
+
+def test_write_mapping_report_is_atomic(tmp_path):
+    import csv
+
+    from collector.collect_question_answers import _write_mapping_report
+
+    target = tmp_path / "nested" / "question_answer_mapping_report.csv"
+    _write_mapping_report(target, 10, 8, "v1", "partial_mapping")
+    assert target.is_file()
+    assert not target.with_name(f".{target.name}.tmp").exists()
+    rows = list(csv.DictReader(target.open(encoding="utf-8")))
+    assert rows == [{
+        "status": "partial_mapping",
+        "total_scored_question_attempts": "10",
+        "mapped_question_attempts": "8",
+        "unmapped_question_attempts": "2",
+        "mapping_version": "v1",
+    }]
+    # Overwriting succeeds cleanly without leaving a temp file.
+    _write_mapping_report(target, 10, 10, "v2", "complete")
+    assert not target.with_name(f".{target.name}.tmp").exists()
+    rows = list(csv.DictReader(target.open(encoding="utf-8")))
+    assert rows[0]["status"] == "complete" and rows[0]["mapping_version"] == "v2"

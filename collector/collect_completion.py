@@ -102,13 +102,23 @@ def collect_course_modules_completion(cursor, course_id, catalog_rows, user_filt
     has_viewed_table = table_exists(cursor, t("course_modules_viewed"))
     viewed_join = ""
     viewed_select = ""
+    params = (course_id,)
     if has_viewed_table and "viewed" not in available:
-        viewed_select = ", cmv.timecreated AS viewed_time"
+        viewed_select = ", cmv.timeviewed AS viewed_time"
         viewed_join = f"""
-            LEFT JOIN {t('course_modules_viewed')} cmv
+            LEFT JOIN (
+                SELECT cmv_inner.userid, cmv_inner.coursemoduleid,
+                       MIN(cmv_inner.timecreated) AS timeviewed
+                FROM {t('course_modules_viewed')} cmv_inner
+                JOIN {t('course_modules')} cm_inner
+                  ON cm_inner.id = cmv_inner.coursemoduleid
+                WHERE cm_inner.course = ? AND cm_inner.deletioninprogress = 0
+                GROUP BY cmv_inner.userid, cmv_inner.coursemoduleid
+            ) cmv
                    ON cmv.coursemoduleid = cmc.coursemoduleid
                   AND cmv.userid = cmc.userid
         """
+        params = (course_id, course_id)
 
     query = f"""
         SELECT cmc.userid, cmc.coursemoduleid{',' if selected else ''} {select_sql}
@@ -119,7 +129,7 @@ def collect_course_modules_completion(cursor, course_id, catalog_rows, user_filt
         WHERE cm.course = ? AND cm.deletioninprogress = 0
         ORDER BY cmc.userid, cmc.coursemoduleid
     """
-    cursor.execute(query, (course_id,))
+    cursor.execute(query, params)
     fetched = cursor.fetchall()
 
     catalog_by_cmid = {row["course_module_id"]: row for row in catalog_rows}

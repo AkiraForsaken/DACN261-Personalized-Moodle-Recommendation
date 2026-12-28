@@ -53,7 +53,12 @@ def roster_populations(roster, source="Learner roster"):
     if flags.isna().any() or not flags.isin([0, 1]).all():
         raise ValueError(f"{source}: is_simulated must be 0 or 1 on every row")
     labels = flags.map({1: SIMULATED_POPULATION, 0: MOODLE_POPULATION})
-    learner_ids = roster["learner_id"].astype(str)
+    raw_ids = roster["learner_id"]
+    if raw_ids.isna().any():
+        raise ValueError(f"{source}: learner_id must not be missing")
+    learner_ids = raw_ids.astype(str)
+    if learner_ids.str.strip().eq("").any():
+        raise ValueError(f"{source}: learner_id must not be blank")
     conflicting = (
         pd.DataFrame({"learner_id": learner_ids, "p": labels})
         .groupby("learner_id")["p"]
