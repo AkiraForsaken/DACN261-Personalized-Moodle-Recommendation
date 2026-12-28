@@ -25,6 +25,9 @@ DB_PREFIX = os.getenv("MOODLE_DB_PREFIX", "m_")
 COURSE_ID_ENV = os.getenv("MOODLE_COURSE_ID")
 OUTPUT_DIR_ENV = os.getenv("MOODLE_OUTPUT_DIR")
 LOCAL_TZ_NAME = os.getenv("MOODLE_TZ", "Asia/Ho_Chi_Minh")
+# Optional export-only threshold for quiz_attempts.mastery_threshold_reached
+# (distinct from each quiz's Moodle pass mark in activity_catalog.csv's
+# pass_fraction, typically 0.70). Not read by downstream pipeline stages.
 MASTERY_THRESHOLD = float(os.getenv("MOODLE_MASTERY_THRESHOLD", "0.80"))
 
 # Session boundary: consecutive events by the same learner that are this far

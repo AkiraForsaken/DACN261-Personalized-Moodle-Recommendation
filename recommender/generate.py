@@ -44,14 +44,38 @@ def reference_time(inputs, population=None):
     return inputs.reference_time(population)
 
 
+def _upcoming_check_quizzes(chosen, course):
+    """Check quizzes with KCs in the order they appear in ``chosen``."""
+    seen, ordered = set(), []
+    for candidate in chosen:
+        module_id = candidate.module_id
+        if (
+            module_id not in seen
+            and module_id in course.kcs_of_quiz
+            and course.is_check_quiz(module_id)
+        ):
+            seen.add(module_id)
+            ordered.append(module_id)
+    return ordered
+
+
 def recommend(
-    learner, inputs, policy=POLICY_RULES, top_n=config.TOP_N, context=None, full_queue=False
+    learner,
+    inputs,
+    policy=POLICY_RULES,
+    top_n=config.TOP_N,
+    context=None,
+    full_queue=False,
+    max_contingency_quizzes=None,
 ):
     """The ranked candidates of one learner under one policy.
 
     ``full_queue`` (rules only): every candidate, the top-N first (see
     ``ranking.order_queue``), then the contingency branches of the quizzes not
-    yet passed; otherwise the top-N alone. Baselines always return their top-N.
+    yet passed; otherwise the top-N alone. ``max_contingency_quizzes`` (default
+    ``None`` = all eligible quizzes) limits branches to the first ``K``
+    unpassed, non-stuck check quizzes, prioritized by appearance in the main
+    queue then course order. Baselines always return their top-N.
     """
     context = context or {}
     if policy == POLICY_RULES_WITHOUT_CONTEXT:
@@ -59,7 +83,15 @@ def recommend(
 
         token = CONTEXT_RULES.set(False)
         try:
-            return recommend(learner, inputs, POLICY_RULES, top_n, context, full_queue)
+            return recommend(
+                learner,
+                inputs,
+                POLICY_RULES,
+                top_n,
+                context,
+                full_queue,
+                max_contingency_quizzes=max_contingency_quizzes,
+            )
         finally:
             CONTEXT_RULES.reset(token)
     if policy == POLICY_RULES:
@@ -75,8 +107,17 @@ def recommend(
         chosen = rank(remediation, forward, top_n, config.MAX_REMEDIATION)
         chosen = mark_stuck(chosen, learner, inputs.course)
         if full_queue:
+            priority_quizzes = (
+                _upcoming_check_quizzes(chosen, inputs.course)
+                if max_contingency_quizzes is not None
+                else None
+            )
             chosen = chosen + contingency_candidates(
-                learner, inputs.course, inputs.low_accuracy
+                learner,
+                inputs.course,
+                inputs.low_accuracy,
+                max_quizzes=max_contingency_quizzes,
+                priority_quizzes=priority_quizzes,
             )
         return chosen
     if policy == "course_order":
@@ -108,8 +149,13 @@ def policy_context(inputs, policy, seed=0):
 
 
 def recommend_all(
-    inputs, policy=POLICY_RULES, top_n=config.TOP_N, generated_at=None, seed=0,
+    inputs,
+    policy=POLICY_RULES,
+    top_n=config.TOP_N,
+    generated_at=None,
+    seed=0,
     full_queue=False,
+    max_contingency_quizzes=None,
 ):
     """Recommendations for every learner, as a contract-conforming DataFrame.
 
@@ -121,7 +167,15 @@ def recommend_all(
     context = policy_context(inputs, policy, seed)
     rows = []
     for learner in inputs.learners.values():
-        chosen = recommend(learner, inputs, policy, top_n, context, full_queue)
+        chosen = recommend(
+            learner,
+            inputs,
+            policy,
+            top_n,
+            context,
+            full_queue,
+            max_contingency_quizzes=max_contingency_quizzes,
+        )
         for rank, candidate in enumerate(chosen, start=1):
             activity = course.by_module[candidate.module_id]
             rows.append(
@@ -251,6 +305,7 @@ def generate(
     seed=0,
     full_queue=True,
     cohort_clock=None,
+    max_contingency_quizzes=None,
 ):
     """Write ``recommendations.csv`` and its manifest; return the frame.
 
@@ -258,6 +313,8 @@ def generate(
     consumes live; rank 1..top_n is the list before anything is done.
     ``cohort_clock`` is the ``reference_times`` of the course's last full run
     (a per-learner refresh passes it; see ``reference_time``).
+    ``max_contingency_quizzes`` limits precomputed failure branches per learner
+    when set to a non-negative integer; ``None`` keeps every unpassed check quiz.
     """
     output_dir = Path(output_dir)
     generated_at = generated_at or datetime.now(timezone.utc).isoformat()
@@ -268,7 +325,15 @@ def generate(
         if value is not None
     }
     full_queue = full_queue and policy in RULE_POLICIES
-    frame = recommend_all(inputs, policy, top_n, generated_at, seed, full_queue)
+    frame = recommend_all(
+        inputs,
+        policy,
+        top_n,
+        generated_at,
+        seed,
+        full_queue,
+        max_contingency_quizzes=max_contingency_quizzes,
+    )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     frame.to_csv(output_dir / config.RECOMMENDATIONS_FILE, index=False)
@@ -283,7 +348,12 @@ def generate(
             "max_remediation": config.MAX_REMEDIATION,
             "max_prepare": config.MAX_PREPARE,
             "max_prerequisites": config.MAX_PREREQUISITES,
-            "prerequisite_relation": config.PREREQUISITE_RELATION,
+            "prerequisite_relation": (
+                "explicit_dag"
+                if inputs.prerequisite_source == "explicit_dag"
+                else config.PREREQUISITE_RELATION
+            ),
+            "prerequisite_source": inputs.prerequisite_source,
             "max_failed_check_attempts": config.MAX_FAILED_CHECK_ATTEMPTS,
             "challenge_min_answers": config.CHALLENGE_MIN_ANSWERS,
             "challenge_min_accuracy": config.CHALLENGE_MIN_ACCURACY,
@@ -292,6 +362,7 @@ def generate(
             "stuck_no_gain_fails": config.STUCK_NO_GAIN_FAILS,
             "placement_skip_level": config.PLACEMENT_SKIP_LEVEL,
             "full_queue": full_queue,
+            "max_contingency_quizzes": max_contingency_quizzes,
             "low_observed_accuracy_threshold": inputs.low_accuracy,
             "note": "design choices, not calibrated on learner data",
         },

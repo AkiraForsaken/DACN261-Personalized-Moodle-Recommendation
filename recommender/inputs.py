@@ -34,7 +34,12 @@ from course_workspace import REAL_POPULATION
 from course_workspace.snapshot import sha256_file
 
 from . import config
-from .course import build_course_graph
+from .course import (
+    PREREQUISITES_FILE,
+    PREREQUISITE_SOURCE_DIMENSION,
+    build_course_graph,
+    load_kc_prerequisites,
+)
 
 STRUCTURE_FILES = {
     "activity_catalog": "activity_catalog.csv",
@@ -147,6 +152,7 @@ class RecommenderInputs:
     # population against. A per-learner refresh holds one learner, so it never
     # measures a population before that (reference_time).
     cohort_clock: dict = field(default_factory=dict)
+    prerequisite_source: str = PREREQUISITE_SOURCE_DIMENSION
     _reference_times: dict = field(default_factory=dict, init=False, repr=False)
 
     def reference_time(self, population=None):
@@ -327,6 +333,16 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
         kc_names,
         kc_dimension,
     )
+    valid_kcs = (
+        set(kc_names)
+        | set(kc_dimension)
+        | set(course.lesson_of_kc)
+        | {kc for kcs in course.kcs_of_quiz.values() for kc in kcs}
+    )
+    enforce_valid = bool(valid_kcs) or (data_dir / "kc_catalog.csv").is_file()
+    course.explicit_prerequisites = load_kc_prerequisites(
+        data_dir, valid_kcs=valid_kcs if enforce_valid else None
+    )
 
     learners = {}
     for row in profiles.itertuples(index=False):
@@ -417,6 +433,7 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
             "learning_events": data_dir / "learning_events.csv",
             "activity_catalog": catalog_path,
             "kc_activity_map": data_dir / STRUCTURE_FILES["kc_activity_map"],
+            "kc_prerequisites": data_dir / PREREQUISITES_FILE,
         }.items()
         if Path(path).is_file()
     }
@@ -432,4 +449,5 @@ def load_inputs(profile_dir, data_dir, verify_same_export=True):
         mapping_version=manifest.get("mapping", {}).get("version"),
         input_files=input_files,
         generated_at=manifest.get("generated_at"),
+        prerequisite_source=course.prerequisite_source,
     )

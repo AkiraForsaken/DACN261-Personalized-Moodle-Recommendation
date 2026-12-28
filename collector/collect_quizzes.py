@@ -52,6 +52,9 @@ def collect_quiz_attempts(cursor, course_id, catalog_rows, user_filter):
         normalized = (
             "" if max_value == 0 or score_value == "" else round(score_value / max_value, 4)
         )
+        # Note: mastery_threshold_reached uses MOODLE_MASTERY_THRESHOLD (0.80),
+        # distinct from each quiz's pass_fraction in activity_catalog.csv (0.70).
+        # Kept for backward-compatible CSV schema; unused by downstream stages.
         mastery = "" if normalized == "" else int(normalized >= MASTERY_THRESHOLD)
         duration = ""
         if timestart and timefinish:

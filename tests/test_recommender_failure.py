@@ -322,3 +322,53 @@ def test_single_kc_check_quizzes_send_a_failure_straight_to_that_kcs_lesson():
     # not in a quiz that also tests KC-A.
     assert (check_b, schemas.PRACTICE_WEAK_KC, "KC-B") in codes
     assert all(kc != "KC-B" for module, _, kc in codes if module == check_a)
+
+
+# -------------------------------------------- opt-in contingency compaction
+def _branch_triggers(candidates):
+    seen, ordered = set(), []
+    for c in candidates:
+        if c.trigger_module_id is not None and c.trigger_module_id not in seen:
+            seen.add(c.trigger_module_id)
+            ordered.append(c.trigger_module_id)
+    return ordered
+
+
+def test_max_contingency_quizzes_none_matches_legacy_and_zero_writes_none():
+    learner = _learner()
+    inputs = _inputs(learner)
+    full_legacy = recommend(learner, inputs, full_queue=True)
+    full_none = recommend(learner, inputs, full_queue=True, max_contingency_quizzes=None)
+    assert _branch_triggers(full_none) == _branch_triggers(full_legacy) == [QUIZ_1, QUIZ_2, QUIZ_3]
+
+    zero = recommend(learner, inputs, full_queue=True, max_contingency_quizzes=0)
+    assert _branch_triggers(zero) == []
+    assert [c.module_id for c in zero] == [c.module_id for c in full_legacy if c.trigger_module_id is None]
+
+
+def test_max_contingency_quizzes_prioritizes_queue_order_then_course_order():
+    # Learner worked on Unit 3 most recently, so main queue wraps:
+    # Unit 3 (QUIZ_3) first, then Unit 1 (QUIZ_1), then Unit 2 (QUIZ_2).
+    learner = _learner(
+        activities={LESSON_D: ActivityState("completed", last_viewed=500)}
+    )
+    inputs = _inputs(learner)
+
+    one = recommend(learner, inputs, full_queue=True, max_contingency_quizzes=1)
+    two = recommend(learner, inputs, full_queue=True, max_contingency_quizzes=2)
+    five = recommend(learner, inputs, full_queue=True, max_contingency_quizzes=5)
+
+    assert _branch_triggers(one) == [QUIZ_3]
+    assert _branch_triggers(two) == [QUIZ_3, QUIZ_1]
+    assert _branch_triggers(five) == [QUIZ_3, QUIZ_1, QUIZ_2]
+
+    frame = recommend_all(inputs, full_queue=True, max_contingency_quizzes=1)
+    assert frame.loc[frame["trigger_cmid"].notna(), "trigger_cmid"].unique().tolist() == [QUIZ_3]
+
+
+def test_max_contingency_quizzes_rejects_negative_values():
+    learner = _learner()
+    with pytest.raises(ValueError, match="non-negative"):
+        contingency_candidates(learner, _graph(), 0.6, max_quizzes=-1)
+    with pytest.raises(ValueError, match="non-negative"):
+        recommend(learner, _inputs(learner), full_queue=True, max_contingency_quizzes=-2)

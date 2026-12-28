@@ -325,12 +325,36 @@ def absence_candidate(learner, course, now):
 
 
 def _prerequisites(learner, course, weak, since, exclude=()):
-    """Up to MAX_PREREQUISITES earlier-unit lessons for the quiz's weak KCs.
+    """Up to MAX_PREREQUISITES prerequisite lessons for the quiz's weak KCs.
 
     A prerequisite KC qualifies when it is an evidence-based concern or has no
-    answers yet. Nearest unit first, weak before not assessed, then course
-    order. Lessons read after ``since`` are skipped (None: none skipped).
+    answers yet. With an explicit DAG, ordered by hop distance ascending,
+    edge weight descending, weak before not assessed, then course order. With
+    the legacy assumption, nearest earlier unit first, weak before not assessed,
+    then course order. Lessons read after ``since`` are skipped (None: none skipped).
     """
+    if course.explicit_prerequisites is not None:
+        best_by_lesson = {}  # lesson -> (sort_key, pick)
+        excluded = set(exclude)
+        for kc_id, _ in weak:
+            for other, hop, weight in course.prerequisite_entries(kc_id):
+                lesson = course.lesson_of_kc.get(other)
+                if lesson is None or lesson in excluded:
+                    continue
+                state = learner.kcs.get(other)
+                is_weak = state is not None and state.concern == EVIDENCE_CONCERN
+                untested = state is None or not state.attempts
+                if not (is_weak or untested) or (
+                    since is not None and _read_since(learner, lesson, since)
+                ):
+                    continue
+                key = (hop, -weight, not is_weak, _sequence(course, lesson))
+                current = best_by_lesson.get(lesson)
+                if current is None or key < current[0]:
+                    best_by_lesson[lesson] = (key, (other, lesson, state, is_weak, kc_id))
+        picks = [pick for _, pick in sorted(best_by_lesson.values(), key=lambda item: item[0])]
+        return picks[: config.MAX_PREREQUISITES]
+
     picks, seen = [], set(exclude)
     for kc_id, _ in weak:
         for other in course.prerequisite_kcs(kc_id):
@@ -350,7 +374,7 @@ def _prerequisites(learner, course, weak, since, exclude=()):
     return picks[: config.MAX_PREREQUISITES]
 
 
-def _prerequisite_candidate(pick, quiz_module, priority=(), trigger=None):
+def _prerequisite_candidate(pick, quiz_module, priority=(), trigger=None, relation=None):
     kc_id, lesson, state, is_weak, for_kc = pick
     evidence = (
         _kc_evidence(kc_id, state)
@@ -368,7 +392,7 @@ def _prerequisite_candidate(pick, quiz_module, priority=(), trigger=None):
             "quiz_module_id": quiz_module,
             "for_kc_id": for_kc,
             "prerequisite_basis": "weak" if is_weak else "not_assessed",
-            "relation": config.PREREQUISITE_RELATION,
+            "relation": config.PREREQUISITE_RELATION if relation is None else relation,
             **({"contingent": True} if trigger is not None else {}),
         },
         trigger_module_id=trigger,
@@ -397,6 +421,11 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
         key=lambda module_id: _sequence(course, module_id),
     )
     stuck = stuck_quizzes(learner, course)
+    relation = (
+        course.prerequisite_source
+        if course.explicit_prerequisites is not None
+        else config.PREREQUISITE_RELATION
+    )
     for quiz_module in failed_quizzes:
         quiz = learner.activities[quiz_module]
         quiz_evidence = {
@@ -419,6 +448,7 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
                     _prerequisite_candidate(
                         pick, quiz_module,
                         priority=(0, quiz.best_score or 0.0, _sequence(course, quiz_module), index),
+                        relation=relation,
                     )
                 )
                 candidates[-1].evidence.update(
@@ -475,7 +505,9 @@ def remediation_candidates(learner, course, low_accuracy, now=None):
             ):
                 covered.add(pick[0])
                 candidates.append(
-                    _prerequisite_candidate(pick, quiz_module, priority=anchor + (1 + index,))
+                    _prerequisite_candidate(
+                        pick, quiz_module, priority=anchor + (1 + index,), relation=relation
+                    )
                 )
                 candidates[-1].evidence.update(quiz_evidence, failed_after_revising=True)
         candidates.extend(pending)
@@ -832,18 +864,59 @@ def _estimated_correctness(state):
     return state.predicted_correctness if state.predicted_correctness is not None else 1.0
 
 
-def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX_REMEDIATION):
+def contingency_candidates(
+    learner,
+    course,
+    low_accuracy,
+    max_lessons=config.MAX_REMEDIATION,
+    max_quizzes=None,
+    priority_quizzes=None,
+):
     """The precomputed "if this quiz is failed" branches, in course order.
 
     Every candidate carries ``trigger_module_id`` (the quiz). Moodle shows a
     branch only after the learner fails that quiz, until the engine refreshes
     the learner with the real attempt.
+
+    When ``max_quizzes`` is an integer ``K >= 0``, only the first ``K``
+    eligible (unpassed, not stuck) check quizzes get branches, prioritized by
+    their order in ``priority_quizzes`` (e.g., the learner's main queue) and
+    then remaining eligible quizzes in course order. ``None`` (default) keeps
+    every eligible check quiz in course order.
     """
+    if max_quizzes is not None:
+        if isinstance(max_quizzes, bool) or not isinstance(max_quizzes, int) or max_quizzes < 0:
+            raise ValueError(
+                f"max_contingency_quizzes must be a non-negative integer or None, got {max_quizzes!r}"
+            )
+        if max_quizzes == 0:
+            return []
+
     branches = []
     stuck = stuck_quizzes(learner, course)
-    for quiz_module in course.check_quizzes():
-        if learner.is_done(quiz_module) or quiz_module in stuck:
-            continue
+    eligible = [
+        quiz_module
+        for quiz_module in course.check_quizzes()
+        if not learner.is_done(quiz_module) and quiz_module not in stuck
+    ]
+    if max_quizzes is not None:
+        eligible_set = set(eligible)
+        ordered, seen = [], set()
+        for quiz_module in priority_quizzes or ():
+            if quiz_module in eligible_set and quiz_module not in seen:
+                seen.add(quiz_module)
+                ordered.append(quiz_module)
+        for quiz_module in eligible:
+            if quiz_module not in seen:
+                ordered.append(quiz_module)
+        eligible = ordered[:max_quizzes]
+
+    relation = (
+        course.prerequisite_source
+        if course.explicit_prerequisites is not None
+        else config.PREREQUISITE_RELATION
+    )
+    for quiz_module in eligible:
         state = learner.activity(quiz_module)
         failed_now = state is not None and state.status == STATUS_FAILED
         # Failing once more reaches the cap: the branch then has no retry row.
@@ -863,7 +936,7 @@ def contingency_candidates(learner, course, low_accuracy, max_lessons=config.MAX
             base["failed_again"] = True
             revise = [kc for kc, _ in weak if kc in course.lesson_of_kc]
             prerequisites = [
-                _prerequisite_candidate(pick, quiz_module, trigger=quiz_module)
+                _prerequisite_candidate(pick, quiz_module, trigger=quiz_module, relation=relation)
                 for pick in _prerequisites(
                     learner, course, weak, since=None,
                     exclude=[course.lesson_of_kc[kc] for kc in revise],

@@ -53,7 +53,7 @@ Written to the course workspace, `courses/<site>/<course_id>/data/`, unless
 | `activity_catalog.csv`               | Course modules -> topic + sequence; `pass_fraction` is a quiz's pass mark as a share of its grade; `quiz_role` from the ID number |
 | `learning_events.csv`                | Filtered, context-resolved, session-tagged logstore events; `kc_id` when the module has one KC    |
 | `learning_sessions.csv`              | One row per continuous learning session                                                           |
-| `quiz_attempts.csv`                  | Finished non-preview attempts, normalized, with duration                                          |
+| `quiz_attempts.csv`                  | Finished non-preview attempts, normalized, with duration (`mastery_threshold_reached` is an unused legacy flag against `MOODLE_MASTERY_THRESHOLD`, not `pass_fraction`) |
 | `kc_catalog.csv`                     | Course Knowledge Components (from question categories)                                            |
 | `moodle_question_kc_map.csv`         | Question-bank entry -> KC (versioned)                                                             |
 | `kc_topic_map.csv`                   | KC -> course topic (from quiz usage)                                                              |
@@ -125,7 +125,7 @@ Environment variables, read at import time (`config.py`):
 | `MOODLE_COURSE_ID`           | first visible       | Course to export                      |
 | `MOODLE_OUTPUT_DIR`          | course workspace    | Output folder override                |
 | `MOODLE_TZ`                  | `Asia/Ho_Chi_Minh`  | Local timezone                        |
-| `MOODLE_MASTERY_THRESHOLD`   | `0.80`              | Mastery threshold                     |
+| `MOODLE_MASTERY_THRESHOLD`   | `0.80`              | Export-only `mastery_threshold_reached` flag (distinct from quiz `pass_fraction`; unused downstream) |
 | `MOODLE_SESSION_GAP_SECONDS` | `1800`              | Gap that starts a new session         |
 | `MOODLE_INCLUDE_ROLES`       | `student`           | Roles counted as participants         |
 | `MOODLE_QUESTION_KC_MAPPING` | unset               | Hand-curated question -> KC crosswalk |

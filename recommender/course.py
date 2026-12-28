@@ -21,7 +21,10 @@ completion when the course uses completion tracking (which excludes the forum
 and the question bank).
 """
 
+from collections import deque
 from dataclasses import dataclass, field
+import math
+from pathlib import Path
 
 import pandas as pd
 
@@ -32,6 +35,9 @@ QUIZ_CHECK, QUIZ_PRACTICE, QUIZ_CHECKIN = "check", "practice", "checkin"
 QUIZ_REVIEW, QUIZ_CHALLENGE = "review", "challenge"
 QUIZ_PLACEMENT = "placement"
 NON_LEARNING_TYPES = {"forum", "qbank", "label"}
+PREREQUISITES_FILE = "kc_prerequisites.csv"
+PREREQUISITE_SOURCE_DAG = "explicit_dag"
+PREREQUISITE_SOURCE_DIMENSION = "dimension_earlier_unit"
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,50 @@ class CourseGraph:
     kc_of_lesson: dict = field(default_factory=dict)  # lesson module_id -> kc_id
     kc_names: dict = field(default_factory=dict)  # kc_id -> name
     kc_dimension: dict = field(default_factory=dict)  # kc_id -> dimension (grammar, ...)
+    # Optional teacher-authored DAG: kc_id -> [(prerequisite_kc_id, weight), ...].
+    # None preserves the legacy same-dimension, earlier-unit assumption.
+    explicit_prerequisites: dict | None = None
+
+    @property
+    def prerequisite_source(self):
+        return (
+            PREREQUISITE_SOURCE_DAG
+            if self.explicit_prerequisites is not None
+            else PREREQUISITE_SOURCE_DIMENSION
+        )
+
+    def _lesson_sequence(self, kc_id):
+        lesson = self.by_module.get(self.lesson_of_kc.get(kc_id))
+        return lesson.sequence if lesson is not None else 10**9
+
+    def prerequisite_entries(self, kc_id):
+        """Explicit DAG prerequisites as ``[(prereq_kc_id, hop, weight), ...]``.
+
+        Ordered by hop distance ascending (direct=1, transitive=2, ...), then
+        highest edge weight/priority descending, then lesson sequence ascending,
+        then ``kc_id`` ascending. When a node is reachable by multiple paths at
+        the same hop, the highest incoming weight is kept; a shorter hop always
+        wins over a longer one. Returns ``[]`` when no explicit DAG is loaded.
+        """
+        if self.explicit_prerequisites is None:
+            return []
+        best = {}  # prereq_kc -> (hop, best_weight)
+        queue = deque([(kc_id, 0)])
+        while queue:
+            current, hop = queue.popleft()
+            next_hop = hop + 1
+            for prereq, weight in self.explicit_prerequisites.get(current, ()):
+                prev = best.get(prereq)
+                if prev is None:
+                    best[prereq] = (next_hop, weight)
+                    queue.append((prereq, next_hop))
+                elif prev[0] == next_hop and weight > prev[1]:
+                    best[prereq] = (next_hop, weight)
+        ordered = sorted(
+            best.items(),
+            key=lambda item: (item[1][0], -item[1][1], self._lesson_sequence(item[0]), item[0]),
+        )
+        return [(prereq, hop, weight) for prereq, (hop, weight) in ordered]
 
     def quiz_role(self, module_id):
         """Role of a quiz (``check`` when unknown); None for other activities."""
@@ -86,11 +136,17 @@ class CourseGraph:
         return lesson.section if lesson else None
 
     def prerequisite_kcs(self, kc_id):
-        """KCs assumed to come before ``kc_id``: same dimension, earlier unit.
+        """Prerequisites of ``kc_id`` from the explicit DAG, or legacy fallback.
 
-        A course-design assumption (``config.PREREQUISITE_RELATION``), not a
-        relation learned from data. Nearest unit first, then course order.
+        When ``explicit_prerequisites`` is loaded from ``kc_prerequisites.csv``,
+        returns direct then transitive prerequisites ordered by hop distance
+        ascending, priority/weight descending, then lesson sequence ascending.
+        Otherwise uses the course-design assumption
+        (``config.PREREQUISITE_RELATION``): same dimension, earlier unit,
+        nearest unit first, then course order.
         """
+        if self.explicit_prerequisites is not None:
+            return [prereq for prereq, _hop, _weight in self.prerequisite_entries(kc_id)]
         dimension, unit = self.kc_dimension.get(kc_id), self.unit_of_kc(kc_id)
         if not dimension or unit is None:
             return []
@@ -136,7 +192,158 @@ def _section(value):
     return 0 if value is None or pd.isna(value) else int(value)
 
 
-def build_course_graph(activity_catalog, kc_activity_map, kc_names=None, kc_dimension=None):
+def _clean_kc_id(value, field_name):
+    if value is None or pd.isna(value):
+        raise ValueError(f"Missing {field_name} in prerequisite edge")
+    text = str(value).strip()
+    if not text:
+        raise ValueError(f"Blank {field_name} in prerequisite edge")
+    return text
+
+
+def _clean_weight(value):
+    if value is None or value is pd.NA or (isinstance(value, str) and not value.strip()):
+        return 1.0
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"Prerequisite weight/priority must be finite, got {value!r}")
+    try:
+        weight = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid prerequisite weight/priority: {value!r}") from exc
+    if not math.isfinite(weight):
+        raise ValueError(f"Prerequisite weight/priority must be finite, got {value!r}")
+    return weight
+
+
+def validate_prerequisite_dag(edges, valid_kcs=None):
+    """Validate prerequisite edges and return a canonical adjacency mapping.
+
+    Each item in ``edges`` is ``(kc_id, prerequisite_kc_id)`` or
+    ``(kc_id, prerequisite_kc_id, weight)``, meaning ``prerequisite_kc_id``
+    comes before ``kc_id``. Rejects blank ids, non-finite weights, self-loops,
+    duplicate edges, unknown KCs (when ``valid_kcs`` is given), and directed
+    cycles (via Kahn's topological sort).
+
+    Returns ``{kc_id: [(prerequisite_kc_id, weight), ...]}`` with keys sorted
+    and each prerequisite list sorted by ``(-weight, prerequisite_kc_id)``.
+    """
+    allowed = None if valid_kcs is None else {str(kc).strip() for kc in valid_kcs}
+    seen_edges = set()
+    adjacency = {}
+    nodes = set()
+    indegree = {}
+    outdegree = {}
+    dependents = {}  # prereq -> [kc]
+
+    for edge in edges:
+        if len(edge) == 2:
+            raw_kc, raw_prereq = edge
+            raw_weight = 1.0
+        elif len(edge) == 3:
+            raw_kc, raw_prereq, raw_weight = edge
+        else:
+            raise ValueError(
+                f"Each prerequisite edge must have 2 or 3 elements, got {edge!r}"
+            )
+        kc_id = _clean_kc_id(raw_kc, "kc_id")
+        prereq_id = _clean_kc_id(raw_prereq, "prerequisite_kc_id")
+        weight = _clean_weight(raw_weight)
+
+        if kc_id == prereq_id:
+            raise ValueError(f"Self-loop prerequisite on KC {kc_id!r}")
+        if allowed is not None:
+            if kc_id not in allowed:
+                raise ValueError(f"Unknown kc_id in prerequisites: {kc_id!r}")
+            if prereq_id not in allowed:
+                raise ValueError(f"Unknown prerequisite_kc_id in prerequisites: {prereq_id!r}")
+        key = (kc_id, prereq_id)
+        if key in seen_edges:
+            raise ValueError(
+                f"Duplicate prerequisite edge: ({kc_id!r}, {prereq_id!r})"
+            )
+        seen_edges.add(key)
+        adjacency.setdefault(kc_id, []).append((prereq_id, weight))
+        nodes.add(kc_id)
+        nodes.add(prereq_id)
+        indegree[kc_id] = indegree.get(kc_id, 0) + 1
+        indegree.setdefault(prereq_id, 0)
+        outdegree[prereq_id] = outdegree.get(prereq_id, 0) + 1
+        outdegree.setdefault(kc_id, 0)
+        dependents.setdefault(prereq_id, []).append(kc_id)
+
+    # Kahn's topological sort (prereq -> kc), plus reverse pruning of zero
+    # out-degree nodes so the error names the exact KCs caught in cycles.
+    remaining = set(nodes)
+    queue = deque(node for node in nodes if indegree.get(node, 0) == 0)
+    while queue:
+        node = queue.popleft()
+        remaining.discard(node)
+        for dep in dependents.get(node, ()):
+            indegree[dep] -= 1
+            if indegree[dep] == 0:
+                queue.append(dep)
+    if remaining:
+        rev_queue = deque(node for node in remaining if outdegree.get(node, 0) == 0)
+        while rev_queue:
+            node = rev_queue.popleft()
+            if node not in remaining:
+                continue
+            remaining.discard(node)
+            for prereq, _ in adjacency.get(node, ()):
+                if prereq in remaining:
+                    outdegree[prereq] -= 1
+                    if outdegree[prereq] == 0:
+                        rev_queue.append(prereq)
+        cycle_kcs = ", ".join(sorted(remaining))
+        raise ValueError(f"Cycle detected in KC prerequisites involving: {cycle_kcs}")
+
+    return {
+        kc_id: sorted(adjacency[kc_id], key=lambda item: (-item[1], item[0]))
+        for kc_id in sorted(adjacency)
+    }
+
+
+def load_kc_prerequisites(data_dir, valid_kcs=None):
+    """Load and validate optional ``kc_prerequisites.csv`` from ``data_dir``.
+
+    Returns ``None`` when the file is absent (preserving the legacy
+    same-dimension, earlier-unit assumption). Uses optional numeric ``weight``
+    column, falling back to ``priority`` if present, else ``1.0``.
+    """
+    path = Path(data_dir) / PREREQUISITES_FILE
+    if not path.is_file():
+        return None
+    try:
+        frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    except pd.errors.EmptyDataError as exc:
+        raise ValueError(
+            f"{path} is empty; expected columns kc_id, prerequisite_kc_id"
+        ) from exc
+    required = {"kc_id", "prerequisite_kc_id"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError(
+            f"{path} is missing required columns: {', '.join(sorted(missing))}"
+        )
+    weight_col = (
+        "weight"
+        if "weight" in frame.columns
+        else ("priority" if "priority" in frame.columns else None)
+    )
+    if weight_col is not None:
+        edges = zip(frame["kc_id"], frame["prerequisite_kc_id"], frame[weight_col])
+    else:
+        edges = zip(frame["kc_id"], frame["prerequisite_kc_id"])
+    return validate_prerequisite_dag(edges, valid_kcs=valid_kcs)
+
+
+def build_course_graph(
+    activity_catalog,
+    kc_activity_map,
+    kc_names=None,
+    kc_dimension=None,
+    explicit_prerequisites=None,
+):
     """Turn the two collector exports into a ``CourseGraph``."""
     catalog = activity_catalog.copy()
     if "visible" in catalog.columns:
@@ -182,6 +389,7 @@ def build_course_graph(activity_catalog, kc_activity_map, kc_names=None, kc_dime
         role_of_quiz=roles,
         kc_names={str(k): str(v) for k, v in (kc_names or {}).items()},
         kc_dimension={str(k): str(v) for k, v in (kc_dimension or {}).items() if v},
+        explicit_prerequisites=explicit_prerequisites,
     )
     if kc_activity_map is None or kc_activity_map.empty:
         return graph
