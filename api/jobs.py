@@ -39,6 +39,10 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+class CourseDeletingError(RuntimeError):
+    """Raised when a job is submitted for a course workspace being deleted."""
+
+
 class Job:
     def __init__(self, course_id, kind, learners=()):
         self.id = uuid.uuid4().hex[:16]
@@ -267,6 +271,7 @@ class JobManager:
         self.site = site
         self._run_job = run_job or default_run_job()
         self._runners, self._jobs = {}, OrderedDict()
+        self._deleting = set()
         self._lock = threading.Lock()
 
     def workspace(self, course_id):
@@ -281,6 +286,8 @@ class JobManager:
     def submit(self, course_id, kind, learners=(), reason=None, options=None):
         course_id = int(course_id)
         with self._lock:
+            if course_id in self._deleting:
+                raise CourseDeletingError(f"Course {course_id} is being deleted")
             if course_id not in self._runners:
                 self._runners[course_id] = CourseRunner(self.workspace(course_id), self._run_job)
             job = self._runners[course_id].submit(kind, learners, reason, options)
@@ -307,6 +314,37 @@ class JobManager:
         if runner is not None:
             runner.stop(timeout=timeout)
         return True
+
+    def begin_delete(self, course_id, timeout=2.0):
+        """Block new submissions for a course and stop its idle runner.
+
+        Returns False if any job is active or deletion is already underway.
+        Always pair a True return with ``end_delete(course_id)`` in a finally block.
+        """
+        course_id = int(course_id)
+        with self._lock:
+            if course_id in self._deleting:
+                return False
+            if any(j.course_id == course_id and j.state in (QUEUED, RUNNING) for j in self._jobs.values()):
+                return False
+            runner = self._runners.get(course_id)
+            if runner is not None and runner.has_active():
+                return False
+            self._deleting.add(course_id)
+            if runner is not None:
+                del self._runners[course_id]
+        if runner is not None:
+            runner.stop(timeout=timeout)
+        return True
+
+    def is_deleting(self, course_id):
+        with self._lock:
+            return int(course_id) in self._deleting
+
+    def end_delete(self, course_id):
+        """Release the deletion guard set by ``begin_delete``."""
+        with self._lock:
+            self._deleting.discard(int(course_id))
 
     def job(self, job_id):
         with self._lock:

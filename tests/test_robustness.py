@@ -278,6 +278,38 @@ def test_override_weak_thresholds_applies_and_restores():
     assert rec_config.LOW_OBSERVED_ACCURACY == orig_rec
 
 
+def test_override_weak_thresholds_restores_all_bindings_on_exception():
+    """Every patched module binding (including learner_model.builder) is restored on error."""
+    from learner_model import builder as lm_builder
+    from learner_model import config as lm_config
+    from learner_model import knowledge_levels as lm_levels
+    from learner_model import weak_areas as lm_weak
+
+    bindings = [
+        (lm_config, "LOW_PREDICTED_CORRECTNESS", 0.42),
+        (lm_config, "LOW_OBSERVED_ACCURACY", 0.42),
+        (lm_config, "MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN", 7),
+        (lm_weak, "LOW_PREDICTED_CORRECTNESS", 0.42),
+        (lm_weak, "MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN", 7),
+        (lm_levels, "LOW_PREDICTED_CORRECTNESS", 0.42),
+        (lm_levels, "MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN", 7),
+        (lm_builder, "LOW_PREDICTED_CORRECTNESS", 0.42),
+        (lm_builder, "LOW_OBSERVED_ACCURACY", 0.42),
+        (lm_builder, "MIN_ATTEMPTS_FOR_EVIDENCE_CONCERN", 7),
+        (rec_config, "LOW_OBSERVED_ACCURACY", 0.42),
+    ]
+    originals = [(mod, attr, getattr(mod, attr)) for mod, attr, _ in bindings]
+
+    with pytest.raises(ValueError, match="forced failure"):
+        with override_weak_thresholds(0.42, 7):
+            for mod, attr, expected in bindings:
+                assert getattr(mod, attr) == expected, f"{mod.__name__}.{attr} was not patched"
+            raise ValueError("forced failure")
+
+    for mod, attr, orig in originals:
+        assert getattr(mod, attr) == orig, f"{mod.__name__}.{attr} was not restored"
+
+
 def test_reclassify_inputs_matches_full_reclassification(tmp_path):
     """In-memory threshold reclassification matches weak_areas + rules identically."""
     from experiments.replay.evaluate import weak_kcs

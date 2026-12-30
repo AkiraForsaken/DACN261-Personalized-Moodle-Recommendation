@@ -399,3 +399,37 @@ def test_delete_course_workspace_respects_external_lock_and_stops_runner(tmp_pat
     assert not space.base.exists()
     assert not runner._thread.is_alive()
     assert COURSE_ID not in manager._runners
+
+
+def test_submissions_return_409_while_course_is_being_deleted(tmp_path, monkeypatch):
+    """No train/event/refresh/run sneaks in between begin_delete and rmtree finishing."""
+    monkeypatch.setenv("MICROLEARNING_HOME", str(tmp_path / "courses"))
+    space = CourseWorkspace.of(COURSE_ID)
+    space.base.mkdir(parents=True)
+    import api.app as app_module
+
+    ready = {"ready": True, "unmet": []}
+    monkeypatch.setattr(app_module, "_course_status", lambda ws: {
+        "training_population": "simulated", "readiness_by_population": {"simulated": ready}})
+
+    manager = JobManager(run_job=lambda ws, job: {"ok": True})
+    client = TestClient(create_app(Settings(api_token=TOKEN, wait_seconds=5), manager))
+
+    assert manager.begin_delete(COURSE_ID) is True
+    try:
+        # A second concurrent delete is also rejected with 409.
+        assert client.delete(f"/v1/courses/{COURSE_ID}", headers=HEADERS).status_code == 409
+        for path, kwargs in [
+            (f"/v1/courses/{COURSE_ID}/train", {}),
+            (f"/v1/courses/{COURSE_ID}/events", {"json": {"userid": 8, "type": "manual"}}),
+            (f"/v1/courses/{COURSE_ID}/learners/8/refresh", {}),
+            (f"/v1/courses/{COURSE_ID}/runs", {}),
+        ]:
+            resp = client.post(path, headers=HEADERS, **kwargs)
+            assert resp.status_code == 409, f"{path} returned {resp.status_code}: {resp.text}"
+    finally:
+        manager.end_delete(COURSE_ID)
+
+    # Once deletion ends (e.g. after WorkerBusy), submissions succeed again.
+    ok = client.post(f"/v1/courses/{COURSE_ID}/learners/8/refresh?wait=1", headers=HEADERS)
+    assert ok.status_code == 200

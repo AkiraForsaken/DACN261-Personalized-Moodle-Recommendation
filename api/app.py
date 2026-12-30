@@ -36,7 +36,7 @@ from course_workspace import WorkspaceError, default_root
 from moodle_sync.worker import WorkerBusy, course_lock
 
 from . import API_VERSION, bundles
-from .jobs import DONE, FAILED, KIND_FULL, KIND_REFRESH, KIND_TRAIN, JobManager
+from .jobs import DONE, FAILED, KIND_FULL, KIND_REFRESH, KIND_TRAIN, CourseDeletingError, JobManager
 from .settings import Settings
 
 EVENT_TYPES = ("list_done", "quiz_failed", "quiz_submitted", "new_learner", "manual")
@@ -190,6 +190,12 @@ def create_app(settings=None, manager=None):
             status_code=200 if job.state == DONE else 202,
         )
 
+    def submit_job(*args, **kwargs):
+        try:
+            return manager.submit(*args, **kwargs)
+        except CourseDeletingError as error:
+            raise HTTPException(status_code=409, detail=str(error))
+
     auth = [Depends(require_token)]
 
     @app.get("/health")
@@ -216,7 +222,7 @@ def create_app(settings=None, manager=None):
         if event.type not in EVENT_TYPES:
             raise HTTPException(status_code=422, detail=f"type must be one of {EVENT_TYPES}")
         workspace(course_id)
-        job = manager.submit(course_id, KIND_REFRESH, [event.userid], event.type)
+        job = submit_job(course_id, KIND_REFRESH, [event.userid], event.type)
         with job.lock:
             learners = sorted(job.learners)
         return {"queued": True, "job_id": job.id, "learners": learners}
@@ -225,30 +231,32 @@ def create_app(settings=None, manager=None):
     async def refresh(course_id: int = PathParam(ge=2), userid: int = PathParam(ge=1),
                       wait: bool = Query(False)):
         workspace(course_id)
-        return await answer(manager.submit(course_id, KIND_REFRESH, [userid], "manual"), wait)
+        return await answer(submit_job(course_id, KIND_REFRESH, [userid], "manual"), wait)
 
     @app.post("/v1/courses/{course_id}/runs", dependencies=auth)
     async def run(course_id: int = PathParam(ge=2), wait: bool = Query(False)):
         # The first run of a new course creates its workspace (the collector
         # checks that the course exists in Moodle).
         workspace(course_id, must_exist=False)
-        return await answer(manager.submit(course_id, KIND_FULL), wait)
+        return await answer(submit_job(course_id, KIND_FULL), wait)
 
     @app.delete("/v1/courses/{course_id}", dependencies=auth)
     def delete_course_workspace(course_id: int = PathParam(ge=2)):
         """Remove a course workspace from disk (e.g. after deleting the course in Moodle)."""
         space = workspace(course_id)
-        if any(j["course_id"] == course_id for j in manager.active()):
+        if not manager.begin_delete(course_id):
             raise HTTPException(status_code=409, detail=f"Course {course_id} has an active job")
         try:
             with course_lock(space):
-                if not manager.drop_runner(course_id):
-                    raise HTTPException(status_code=409, detail=f"Course {course_id} has an active job")
                 shutil.rmtree(space.base)
         except WorkerBusy:
             raise HTTPException(
                 status_code=409, detail=f"Course {course_id} workspace is locked by another worker"
             )
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail=f"No workspace for course {course_id}")
+        finally:
+            manager.end_delete(course_id)
         return {"deleted": True, "course_id": course_id}
 
     @app.get("/v1/jobs", dependencies=auth)
@@ -268,10 +276,14 @@ def create_app(settings=None, manager=None):
     @app.post("/v1/courses/{course_id}/train", dependencies=auth)
     async def train(course_id: int = PathParam(ge=2), population: str | None = Query(None),
                     wait: bool = Query(False)):
+        if manager.is_deleting(course_id):
+            raise HTTPException(status_code=409, detail=f"Course {course_id} is being deleted")
         space = workspace(course_id)
         try:
             report = await run_in_threadpool(_course_status, space)
         except FileNotFoundError as error:
+            if manager.is_deleting(course_id):
+                raise HTTPException(status_code=409, detail=f"Course {course_id} is being deleted")
             raise HTTPException(status_code=503, detail=f"No collected data yet ({error})")
         chosen = population or report["training_population"]
         readiness = report["readiness_by_population"].get(chosen)
@@ -281,7 +293,7 @@ def create_app(settings=None, manager=None):
             # The dashboard never forces training; the CLI's --force stays a deliberate, manual step.
             raise HTTPException(status_code=409, detail={"error": "course not ready", "unmet": readiness["unmet"]})
         return await answer(
-            manager.submit(course_id, KIND_TRAIN, options={"population": chosen}), wait
+            submit_job(course_id, KIND_TRAIN, options={"population": chosen}), wait
         )
 
     @app.get("/v1/jobs/{job_id}", dependencies=auth)

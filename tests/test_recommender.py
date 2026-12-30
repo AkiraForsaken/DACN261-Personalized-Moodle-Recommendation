@@ -754,3 +754,59 @@ def test_a_prepare_lesson_after_a_few_answers_does_not_say_not_based_on_your_ans
     row = frame[frame["reason_code"].eq(schemas.PREPARE_PREDICTED_DIFFICULTY)].iloc[0]
     assert "not based on your answers" not in row["reason_text"]
     assert "0 of 2 questions" in row["reason_text"]
+
+
+def test_reference_time_caches_and_applies_cohort_clock_floor_for_mixed_populations():
+    """Mixed populations keep separate clocks, apply cohort_clock floors, and cache results."""
+    sim = LearnerState(
+        learner_id="s1",
+        population="simulated",
+        phase=2,
+        activities={LESSON_A: ActivityState("completed", last_viewed=1000.0)},
+    )
+    real = LearnerState(
+        learner_id="r1",
+        population="moodle_collector",
+        phase=1,
+        activities={LESSON_A: ActivityState("completed", last_viewed=5000.0)},
+    )
+    generated = pd.Timestamp(9000, unit="s", tz="UTC").isoformat()
+    inputs = RecommenderInputs(
+        course=_course(),
+        learners={"s1": sim, "r1": real},
+        low_accuracy=0.6,
+        as_of=None,
+        mapping_version="map-1",
+        input_files={},
+        generated_at=generated,
+        cohort_clock={"simulated": 2000.0, "moodle_collector": 12000.0},
+    )
+
+    assert inputs.reference_time("simulated") == 2000.0
+    assert inputs.reference_time("moodle_collector") == 12000.0
+    assert inputs.reference_time(None) == 5000.0
+
+    # Mutating learner activity and cohort_clock after lookup must return cached values.
+    sim.activities[LESSON_A] = ActivityState("completed", last_viewed=30000.0)
+    real.activities[LESSON_A] = ActivityState("completed", last_viewed=40000.0)
+    inputs.cohort_clock["simulated"] = 99999.0
+    inputs.cohort_clock["moodle_collector"] = 99999.0
+    assert inputs.reference_time("simulated") == 2000.0
+    assert inputs.reference_time("moodle_collector") == 12000.0
+    assert inputs.reference_time(None) == 5000.0
+
+    # When as_of is set, it overrides both generated_at and cohort_clock.
+    cutoff = pd.Timestamp(1500, unit="s", tz="UTC").isoformat()
+    replay_inputs = RecommenderInputs(
+        course=_course(),
+        learners={"s1": sim, "r1": real},
+        low_accuracy=0.6,
+        as_of=cutoff,
+        mapping_version="map-1",
+        input_files={},
+        generated_at=generated,
+        cohort_clock={"simulated": 99999.0, "moodle_collector": 99999.0},
+    )
+    assert replay_inputs.reference_time("simulated") == 1500.0
+    assert replay_inputs.reference_time("moodle_collector") == 1500.0
+    assert replay_inputs.reference_time(None) == 1500.0
