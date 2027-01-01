@@ -3,7 +3,7 @@
 
 Runs 5 independent learner-level splits (seeds 101, 102, 103, 104, 105) using
 the repository's exact split ratio (70/10/20 train/valid/test from
-``knowledge_tracing/prepare_data.py`` — note the prompt wrote 60/20/20) and the
+``knowledge_tracing/prepare_data.py``) and the
 exact promotion gate logic from ``knowledge_engine/phase.py`` and
 ``knowledge_engine/opponents.py``:
   - Default BKT
